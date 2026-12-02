@@ -1,0 +1,39 @@
+# Profile: Taiyo International, monitoring L-theanine research. Owner decisions 2026-11-26.
+# Loaded into the database by `research-agent seed --profile taiyo`.
+id: taiyo
+name: Taiyo International
+field: l-theanine
+language: en
+subjects: all
+sources: [pubmed, europepmc, crossref, openalex, ctgov]
+monitor_journals: false        # none for now: no journal searches, no journal wording in the newsletter
+monitor_researchers: false     # the same for researchers
+newsletter:
+  title: Weekly L-theanine Research Digest
+  header_label: Research briefing
+  subtitle: Curated insights from recent publications
+  edition_weekday: 4           # dated Friday ("Friday wrap-up"); built on Thursday evening like Curt's
+  subject: "This Week in L-theanine Research — {date}"
+  accent_color: "#1d4e89"
+  deep_color: "#0b2545"
+  greeting: "Good morning,"
+  introduction: "Here’s the Friday wrap-up of this week’s research curated for Taiyo International. The most relevant items have been pulled by our scraper agent and sorted by category."
+  results_lead: ""             # the introduction already leads into the list
+  closing: "That's everything for this week. Wishing you a happy weekend."
+  signature:
+    name: Healthcar AI Research Team
+    disclaimer: "This message is confidential and intended only for its recipient."
+  app_link:
+    url: "https://api-production-c72b3.up.railway.app/app"
+  relevance:                   # owner 2026-11-26: tea research and passing mentions count; only farming of other plants is left out
+    off_topic:
+    - where: title             # farming of other plants
+      patterns: ['\b(seed germination|seedlings?|crop yields?|plant growth|postharvest)\b']
+    unless_title: '\b(tea\b|camellia|matcha|participants?|adults?|patients?|volunteers?|randomi[sz]ed|clinical|mice|mouse|rats?\b|sleep|anxiety|cognit|memory|attention|depress|supplement|disease|neuro|hepat|\w*toxicity)'
+    keep_when_all:             # a study in people is kept even if theanine is named only once
+    - '\b(participants|volunteers|players|footballers|athletes|patients|adults)\b'
+    - '\b(placebo|double[- ]blind|crossover|randomi[sz]ed)\b'
+  print_edition:
+    enabled: false             # no PDF, so the newsletter shows no full-text counts
+  footer: "Prepared for Taiyo International by the Healthcar AI Research Team."
+  recipients: []               # to be added; NEWSLETTER_RECIPIENTS, if set on the job, overrides this list

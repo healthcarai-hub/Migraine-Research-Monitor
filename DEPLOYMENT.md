@@ -19,7 +19,7 @@ Note the pooler host from the Session pooler string, then re-make the two role c
 ```
 research-agent db roles --pooler-host aws-0-<region>.pooler.supabase.com
 ```
-`API_DATABASE_URL` and `API_ADMIN_DATABASE_URL` in `.env` then point at the pooler (session mode, port 5432, users `curt_api_read.<ref>` and `curt_api_config.<ref>`). You paste these into the `api` service in step 3. Use `--pooler-port 6543` only for serverless hosts.
+`API_DATABASE_URL` and `API_ADMIN_DATABASE_URL` in `.env` then point at the pooler (session mode, port 5432, users `research_api_read.<ref>` and `research_api_config.<ref>`). You paste these into the `api` service in step 3. Use `--pooler-port 6543` only for serverless hosts.
 
 ## 2. GitHub: a private repository
 Railway deploys from GitHub. Commit the project (nothing is committed yet) and push to a **private** repository:
@@ -38,7 +38,7 @@ Create a project and add the repository three times (New > GitHub Repo). Railway
 
   | Variable | Value |
   |---|---|
-  | `API_TOKENS` | one or more long random read tokens (`research-agent api token` makes one) |
+  | `API_TOKENS` | one or more long random read tokens (`research-agent api token` makes one), as `profile:token` for profiles other than `curt` |
   | `API_ADMIN_TOKENS` | the token(s) allowed to change newsletter settings |
   | `API_DATABASE_URL` | from `.env` after step 1 (read-only role) |
   | `API_ADMIN_DATABASE_URL` | from `.env` after step 1 (settings-only role) |
@@ -75,7 +75,7 @@ Railway cron rules to know (from its docs): schedules are UTC and at least 5 min
 * **Failure signals:** a failed job exits non-zero, so Railway marks the run failed; check the project's notification settings in Railway for email or chat alerts (I have not verified what Railway offers on your plan). Separately, the weekly job refuses to build if no successful collection finished in the last 12 hours (`status --max-age-hours 12`). The daily collection runs at 05:30 UTC and the weekly job at 14:30 UTC on Thursday, 9 hours later, so if Thursday's collection failed the weekly job fails too (Railway shows it as failed) instead of quietly leaving Thursday's papers out; fix the collection, run the daily job by hand, then run the weekly job again.
 * **Times:** change the Cron Schedule in each service's settings. Run the daily job by hand with `JOB_OVERLAP_DAYS` raised to catch up after an outage longer than 3 days, then lower it again.
 * **Re-running the weekly job** for the same date is safe: an unpublished edition is returned unchanged, a paper is never carried twice, and a published edition is never rebuilt. To replace an unpublished edition run `research-agent newsletter build --rebuild` locally.
-* **Schema changes:** both jobs run `db upgrade` first, so a pushed migration is applied by the next run. Re-run `db roles` only if a new table is added to what the API reads.
+* **Schema changes:** both jobs run `db upgrade` first, so a pushed migration is applied by the next run. The `api` service does not run it: when a change alters a table the API reads, run `research-agent db upgrade` before pushing. Re-run `db roles` if a new table is added to what the API reads.
 * **Changing a token:** change it in the `api` service and redeploy. Re-running `db roles` rotates the database role passwords; update the `api` service afterwards.
 * **Cost:** Railway bills by usage. Our load is small (an always-on API plus about 2 minutes a day and under an hour a week of job time); check Railway's pricing page for the current plan prices.
 
@@ -83,3 +83,23 @@ Railway cron rules to know (from its docs): schedules are UTC and at least 5 min
 * The Docker build itself (Docker was not running here), a real Railway deployment, real cron runs, and Railway's `X-Real-IP` header: use step 4 to check them.
 * The Supabase session pooler from Railway (the direct connection and the roles were checked against Supabase from this machine; the pooler strings are covered by tests only).
 * Gmail drafts (no Google credentials yet).
+
+## 7. Releasing the per-profile change and the Taiyo profile
+
+Order matters. **Do steps 1 and 2 together, well clear of the job times** (05:30 UTC daily, 14:30 UTC Thursday): once the database is upgraded, the *old* job code fails at its `db upgrade` step ("Can't locate revision 0011", checked 26 Nov 2026) until Railway has redeployed. To go back, run `alembic downgrade 0010` with the new code still checked out, then redeploy the old commit.
+
+1. **Upgrade the database**, from your machine with `.env` pointing at Supabase: `research-agent db upgrade` (migration 0011). The live web app keeps working; the new web app does not work without it.
+2. **Push straight away.** Check in Railway that all three services redeployed successfully. The web app still works with the old database roles.
+3. **Make the new roles:** `research-agent db roles --pooler-host aws-0-<region>.pooler.supabase.com`, then paste the new `API_DATABASE_URL` and `API_ADMIN_DATABASE_URL` into the `api` service. Check `/ready`, then search in `/app` with a Curt token. (The new roles only work with the new code.)
+4. **Remove the old roles:** `research-agent db roles --drop-old`. Until then they can still read every profile.
+5. **Tokens for Taiyo:** add `taiyo:<new token>` to `API_TOKENS` (and to `API_ADMIN_TOKENS` if someone there may change settings).
+6. **Two more services** from the same repository, in the same region:
+
+   | Service | Start command | Cron (UTC) |
+   |---|---|---|
+   | `taiyo-daily` | `research-agent job daily --profile taiyo` | `50 5 * * *` |
+   | `taiyo-weekly` | `research-agent job weekly --profile taiyo` | `45 13 * * 4` |
+
+   The times are kept apart from Curt's so two jobs do not write the database at once or share the Groq rate limit. Give them the same variables as Curt's jobs, **except `NEWSLETTER_RECIPIENTS`**: set Taiyo's own or leave it unset, because it overrides the profile's list.
+7. **First run:** set `JOB_OVERLAP_DAYS=7` on `taiyo-daily` for the first run, then remove it. A narrow field often returns nothing from a source in a few days; the run is then logged `partial` with "SUSPECT ZERO", which does not fail the job.
+

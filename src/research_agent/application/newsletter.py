@@ -1,6 +1,6 @@
 """Weekly digital edition: pick what is new for the profile, group it, render it, and freeze it as an issue.
 
-Selection is by the date our database first stored a paper (`first_seen_at`), never by publication or issue date. A paper is carried by at most
+Selection is by the date the profile first matched a paper (`first_matched_at`), never by publication or issue date. A paper is carried by at most
 one edition (the database enforces it); a retraction alert about a paper an earlier edition carried is allowed once.
 The print edition is not part of this module: its template has not been supplied.
 """
@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..domain.field_config import FieldConfig, ProfileConfig
+from ..domain.fulltext import free_fulltext_url
 from ..domain.gate import FieldMatcher
 from ..domain.newsletter import ItemView, SectionView, apply_caps, authors_short, format_long_date, format_pub, is_stale, score, summarise, tidy_title
 from ..domain.print_edition import PrintRequest, PrintText, band_for, build_chips, choose_qr, citation_authors, year_of
@@ -25,6 +26,7 @@ from ..infrastructure.db import models as m
 from ..infrastructure.db.repository import Repository
 from ..infrastructure.db.session import session_scope
 from ..ports import NewsletterRenderer, RecordEnricher
+from .fulltext import policy_for
 from .print_texts import PrintTextService
 from .summaries import SummaryService, final_summary
 
@@ -70,6 +72,7 @@ class NewsletterService:
         self._print_results: dict[int, PrintText] = {}     # printed texts written in the model pre-pass, by paper id
         self._synthesis: dict | None = None                # the cover theme and closing notes, when the model wrote them
         self._last_stale = 0
+        self._last_off_topic = 0
         self._last_deselected = 0
         self._selection = Selection()
 
@@ -102,6 +105,8 @@ class NewsletterService:
             if self._last_stale:
                 notes.append(f"{self._last_stale} paper(s) published more than {cfg.freshness.max_publication_age_days} days before we first found them were left out "
                              "(newsletter.freshness); they stay in the database and the app")
+            if self._last_off_topic:
+                notes.append(f"{self._last_off_topic} paper(s) left out by the relevance filter (newsletter.relevance); they stay in the database and the app")
             sel = self._selection
             if not sel.is_default:
                 notes.append("switched off in the application: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in sel.summary().items())
@@ -119,7 +124,8 @@ class NewsletterService:
                 cnt = {sec.key: sec.count for sec in secs}
                 return secs, cnt, self.renderer.render(subject=subject, profile=profile, cfg=cfg, week_end=week_end, window_start=start, window_end=cutoff,
                                                        sections=secs, counts=cnt, built_at=self.now(), ai_summaries=ai, held_back=len(held),
-                                                       model=self.summaries.model if self.summaries else None, sources=[SOURCES[k] for k in sel.active_sources()])
+                                                       model=self.summaries.model if self.summaries else None,
+                                                       sources=[SOURCES[k] for k in sel.active_sources() if k in profile.sources])
 
             sections, counts, rendered = render(kept_items)
             limit = cfg.caps.max_html_kb * 1024 if cfg.caps.max_html_kb else None
@@ -147,7 +153,7 @@ class NewsletterService:
                 notes.append(f"HTML is {size // 1024} KB: Gmail clips messages over about 100 KB, so readers may need 'View entire message'. Lower newsletter.caps.")
             items = kept_items
             issue = m.Issue(profile_id=profile.id, issue_key=key, window_start=start, window_end=cutoff, subject=subject, html=rendered.html, text=rendered.text,
-                            stats={"html_bytes": size, "counts": counts, "summaries": {"llm": sum(i.summary_source == "llm" for i in items), "extractive": sum(i.summary_source != "llm" for i in items)}, "candidates": len(cands), "retraction_alerts": len(alerts), "held_back": held_by, "left_out_as_stale": self._last_stale, "left_out_by_selection": self._last_deselected, "carried_over": sum(1 for i in kept_items if i.carried_over), "selection": sel.summary(), "notes": notes, "empty": not any(counts.values())})
+                            stats={"html_bytes": size, "counts": counts, "summaries": {"llm": sum(i.summary_source == "llm" for i in items), "extractive": sum(i.summary_source != "llm" for i in items)}, "candidates": len(cands), "retraction_alerts": len(alerts), "held_back": held_by, "left_out_as_stale": self._last_stale, "left_out_as_off_topic": self._last_off_topic, "left_out_by_selection": self._last_deselected, "carried_over": sum(1 for i in kept_items if i.carried_over), "selection": sel.summary(), "notes": notes, "empty": not any(counts.values())})
             issue.stats["print"] = {"synthesis": self._synthesis, "bands": cfg.print_edition.bands.model_dump(), "enabled": cfg.print_edition.enabled}
             s.add(issue)
             s.flush()
@@ -177,11 +183,16 @@ class NewsletterService:
         cfg, excluded = profile.newsletter, profile.digest.exclude_content_types
         cands = repo.newsletter_candidates(profile.id, start=start, end=cutoff, exclude_types=excluded, ignore_issue_id=ignore)
         limit = cfg.freshness.max_publication_age_days
-        fresh = [(p, mt) for p, mt in cands if not is_stale(p.published_date, p.published_label, p.first_seen_at.date(), limit)]
+        fresh = [(p, mt) for p, mt in cands if not is_stale(p.published_date, p.published_label, mt.first_matched_at.date(), limit)]
         self._last_stale = len(cands) - len(fresh)      # papers published long before we found them; reported, never marked as sent
         cands = fresh
+        self._last_off_topic = 0
+        if cfg.relevance is not None:       # a stricter test than the gate; left-out papers are not marked as sent and stay searchable
+            gate = self._gate(field_cfg)
+            wanted = [(p, mt) for p, mt in cands if gate.relevant(cfg.relevance, p.title or "", p.abstract or "", p.kind)]
+            self._last_off_topic, cands = len(cands) - len(wanted), wanted
         sel = self._selection = repo.get_selection(profile.id)     # what the application switched off; retraction alerts are never filtered by it
-        found_by = repo.sources_for([p.id for p, _ in cands])
+        found_by = repo.sources_for(profile.id, [p.id for p, _ in cands])
         if not sel.is_default:
             allowed = [(p, mt) for p, mt in cands if sel.allows(mt.subjects, mt.entities, found_by.get(p.id, ()))]
             self._last_deselected = len(cands) - len(allowed)     # left unsent, so switching the item back on lets a later edition carry them
@@ -190,7 +201,7 @@ class NewsletterService:
             self._last_deselected = 0
         alerts = repo.retraction_alerts(profile.id, start=start, end=cutoff, exclude_types=excluded, ignore_issue_id=ignore)
         ids = [p.id for p, _ in cands] + [p.id for p, _, _ in alerts]
-        found_by.update(repo.sources_for([p.id for p, _, _ in alerts if p.id not in found_by]))
+        found_by.update(repo.sources_for(profile.id, [p.id for p, _, _ in alerts if p.id not in found_by]))
         ft, notices = repo.fulltext_rows(ids), repo.notices_for(ids)
         carried_before = cutoff - timedelta(days=cfg.lookback_days)       # first stored before this = held back by an earlier edition
         items = [self._view(p, mt, profile, field_cfg, ft.get(p.id), None, cfg, summaries.get(p.id), selection=sel, carried_before=carried_before, found_by=found_by.get(p.id)) for p, mt in cands]
@@ -219,9 +230,9 @@ class NewsletterService:
             preqs = [PrintRequest(pid, titles[pid], papers[pid].abstract or "",
                                   "high" if by_id[pid].section != "retractions" and band_for(by_id[pid].score, pe.bands.high_min, pe.bands.medium_min) == "high" else "other")
                      for pid in sorted(keep, key=lambda p: -by_id[p].score)]
-        result = self.summaries.ensure(reqs)
+        result = self.summaries.ensure(reqs, field_id=field_cfg.id)
         if self.print_texts is not None and pe.enabled:       # the printed edition's texts, written and cached the same way (see application/print_texts.py)
-            self._print_results = self.print_texts.ensure(preqs)
+            self._print_results = self.print_texts.ensure(preqs, field_id=field_cfg.id)
             highs = [{"title": titles[r.paper_id], "in_brief": t.in_brief, "key_findings": t.key_findings}
                      for r in preqs if r.tier == "high" and (t := self._print_results.get(r.paper_id)) is not None and t.source == "llm"]
             self._synthesis = self.print_texts.synthesise(highs) if highs else None
@@ -231,7 +242,7 @@ class NewsletterService:
               notice, cfg, model_summary: SummaryResult | None = None, retraction: bool = False, selection: Selection | None = None, carried_before: datetime | None = None,
               found_by: set[str] | None = None) -> ItemView:
         selection = selection or Selection()
-        seen = p.first_seen_at if p.first_seen_at.tzinfo else p.first_seen_at.replace(tzinfo=timezone.utc)
+        seen = mt.first_matched_at if mt.first_matched_at.tzinfo else mt.first_matched_at.replace(tzinfo=timezone.utc)
         late = bool(carried_before is not None and not retraction and seen <= carried_before)
         specific = [s for s in (mt.subjects or []) if s.get("specific", True)]
         order = {s.code: i for i, s in enumerate(field_cfg.subjects)}
@@ -253,16 +264,17 @@ class NewsletterService:
                 watched.append(f"Monitored researcher: {researchers[e['key']].name}")
         core = any(e["type"] == "journal" and journals.get(e["key"]) and journals[e["key"]].tier == "core" for e in mt.entities or [])
         open_text = bool(ft and ft.status == "full_text" and ft.rights == "open")     # drives the 'Open access' label
-        printable_text = bool(ft and ft.status == "full_text" and ft.print_allowed)    # full text in hand that the print edition may carry
+        printable_text = bool(ft and ft.status == "full_text" and policy_for(profile).allows(ft.licence_key, ft.rights))    # held, and this profile may print it
         links: list[tuple[str, str]] = []
         primary = f"https://doi.org/{p.doi}" if p.doi else (p.url or "")
         if p.pmid:
             links.append(("PubMed", f"https://pubmed.ncbi.nlm.nih.gov/{p.pmid}/"))
-        if p.pmcid:
-            links.append(("Free full text (PMC)", f"https://pmc.ncbi.nlm.nih.gov/articles/{p.pmcid}/"))
         pdf = next((l for l in p.links if l.kind == "pdf" and l.is_free), None)
-        if pdf:
-            links.append(("Free PDF", pdf.url))
+        free_text = None if p.kind == "trial" else free_fulltext_url(
+            pmcid=p.pmcid, doi=p.doi, oa_status=p.oa_status, links=[(l.kind, l.url, l.is_free) for l in p.links],
+            **({"status": ft.status, "fmt": ft.format, "tier": ft.tier, "rights": ft.rights, "source_url": ft.source_url} if ft else {}))
+        if free_text:
+            links.append(("Free full text", free_text))
         if p.kind == "trial" and p.url:
             primary = p.url
         badges = []
@@ -272,8 +284,8 @@ class NewsletterService:
             badges.append("RETRACTED")
         if (p.oa_status in OPEN_OA) or open_text:
             badges.append("Open access")
-        if printable_text:
-            badges.append("Full text available")           # the printed edition carries this paper in full
+        if free_text:
+            badges.append("Full text available")           # always together with the "Free full text" link
         if p.abstract_source == "pdf_intro":
             badges.append("No abstract: summary from the introduction")
         elif p.abstract_source == "pdf_opening":
@@ -312,9 +324,9 @@ class NewsletterService:
             url=primary, doi=p.doi, summary=summary.text or "No abstract available.", summary_source=summary.source,
             section=section, group=group, kind=p.kind, track=track, badges=badges, links=links, watched=watched, retracted=bool(retraction or p.is_retracted),
             notice_url=(f"https://doi.org/{notice_paper.doi}" if notice_paper is not None and notice_paper.doi else (notice_paper.url if notice_paper is not None else None)),
-            sources=[SOURCES[k] for k in SOURCES if k in (found_by or ())], journal_key=mon_journal.key if mon_journal else None, journal_name=mon_journal.name if mon_journal else "",
+            sources=[SOURCES[k] for k in profile.sources if k in (found_by or ())], journal_key=mon_journal.key if mon_journal else None, journal_name=mon_journal.name if mon_journal else "",
             journal_tier=mon_journal.tier if mon_journal else "", researchers=mon_researchers,
-            previously_sent_in=earlier, fulltext_status=(ft.status if ft else "unknown"), carried_over=late, has_abstract=has_abstract, first_seen=(p.first_seen_at.date().isoformat() if p.first_seen_at else ""),
+            previously_sent_in=earlier, fulltext_status=(ft.status if ft else "unknown"), carried_over=late, has_abstract=has_abstract, first_seen=seen.date().isoformat(),
             date_label="Registered" if p.kind == "trial" else "Published",
             score=score(title_match=bool(self._gate(field_cfg).gate_matches(p.title or "")), watched_journal=watched_j, watched_researcher=watched_r, specific_subjects=len(specific), has_abstract=bool(p.abstract), printable_full_text=printable_text, core_journal=core, weights=cfg.ranking.weights, carried_over=late, carryover_penalty=cfg.carryover_penalty),
             subjects=[s["name"] for s in specific], print_facts=print_facts)

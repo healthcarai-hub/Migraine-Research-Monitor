@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Curt migraine research</title>
+<title>Research monitoring</title>
 <style>
 /* Same navy and blue as the newsletter. Every colour is a token, so dark mode only swaps the tokens. */
 :root {
@@ -195,7 +195,7 @@ details { margin-top:10px; } summary { cursor:pointer; color:var(--link); font-w
 <body>
 <header class="top">
   <div class="wrap">
-    <div><div class="eyebrow">Research monitoring</div><h1>Curt migraine research</h1></div>
+    <div><div class="eyebrow">Research monitoring</div><h1 id="profilename">Research monitoring</h1></div>
     <form id="tokenform" class="token" autocomplete="off">
       <span id="tokenok" class="ok hidden"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5l3 3 6-6.5"/></svg>Token saved for this tab</span>
       <input id="token" type="password" autocomplete="off" placeholder="Paste your access token" aria-label="Access token">
@@ -245,7 +245,7 @@ details { margin-top:10px; } summary { cursor:pointer; color:var(--link); font-w
       </div>
     </form>
     <div class="summary"><span id="count" class="count" role="status"></span>
-      <span class="legend"><span><i class="dot s"></i>Source</span><span><i class="dot j"></i>Journal</span><span><i class="dot r"></i>Researcher</span><span><i class="dot t"></i>Topic</span></span></div>
+      <span class="legend"><span><i class="dot s"></i>Source</span><span><i class="dot j"></i>Journal</span><span id="legend-r"><i class="dot r"></i>Researcher</span><span><i class="dot t"></i>Topic</span></span></div>
     <div id="results"></div>
     <div class="pager hidden" id="pager"><button class="btn" type="button" id="prev">Previous</button><span id="page"></span><button class="btn" type="button" id="next">Next</button></div>
   </section>

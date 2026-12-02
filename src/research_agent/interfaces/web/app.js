@@ -1,5 +1,5 @@
 "use strict";
-// The Curt web page. It only talks to the API of the server that served it, and builds every element from text nodes
+// The research monitoring web page. The token decides which profile it shows. It only talks to the API of the server that served it, and builds every element from text nodes
 // (never from HTML strings), so nothing a paper contains can run as script.
 const $ = (id) => document.getElementById(id);
 const PAGE = 20;
@@ -124,9 +124,32 @@ $("tokenform").addEventListener("submit", (ev) => {
   if (token() && !editingToken) { editingToken = true; renderToken(); $("token").focus(); return; }
   const v = $("token").value.trim();
   if (!v) { say("Paste your access token first.", "error"); return; }
-  saveToken(v); $("token").value = ""; editingToken = false; filtersLoaded = false; renderToken(); say("Token saved for this tab.", "ok");
+  saveToken(v); $("token").value = ""; editingToken = false; forgetProfile(); renderToken(); say("Token saved for this tab.", "ok");
+  showProfile();
   runSearch(0);
 });
+
+// A new token may belong to another profile: nothing drawn for the last one may stay on the page.
+function forgetProfile() {
+  searchSeq += 1;
+  filtersLoaded = false; loadedConfig = null; openEdition = null;
+  for (const id of ["results", "grps", "tray", "editions", "groups"]) $(id).replaceChildren();
+  for (const k of Object.keys(picked)) { picked[k].clear(); options[k] = []; delete parts[k]; }
+  $("count").textContent = ""; $("applies").textContent = ""; $("pager").classList.add("hidden");
+  nameProfile("Research monitoring");
+  showTab("search");
+}
+function nameProfile(name) { $("profilename").textContent = name; document.title = name; }
+async function showProfile() {
+  if (!token()) return;
+  const asked = token();
+  try {
+    const p = await api("/v1/profile");
+    if (asked !== token()) return;
+    nameProfile(p.name);
+    $("legend-r").classList.toggle("hidden", !p.monitor_researchers);
+  } catch (e) { /* the search reports a bad token */ }
+}
 
 // ---------------------------------------------------------------- search: chip filters
 // Each kind: the API parameter, the chip colour class and what is shown. `picked` holds what is chosen (value -> label); `options` what can be chosen.
@@ -159,6 +182,7 @@ async function loadFilters() {
 function buildGroups() {
   const root = $("grps"); root.replaceChildren();
   for (const g of KINDS) {
+    if (!options[g.kind].length) continue;        // for example: this profile monitors no researchers
     const sub = el("span", { class: "sub" });
     const head = el("div", { class: "grphead" }, el("i", { class: "dot " + g.cls }), el("b", {}, g.title), sub);
     if (g.find) {
@@ -185,14 +209,18 @@ function refreshGroup(g) {
   const q = fold(ui[g.kind].find);
   const monitored = all.filter((o) => !o.extra).length;
   const extras = all.filter((o) => o.extra && !picked[g.kind].has(o.value)).length;
-  sub.textContent = g.kind === "sources" ? "where the paper was found · click to add" : monitored + (g.kind === "topics" ? " search topics" : " monitored") + " · click to add";
+  const anyJournal = g.kind === "journals" && !monitored;       // nothing monitored: simply the journals in the database
+  sub.textContent = g.kind === "sources" ? "where the paper was found · click to add" : anyJournal ? "in the database · click to add"
+    : monitored + (g.kind === "topics" ? " search topics" : " monitored") + " · click to add";
   let shown = all.filter((o) => !picked[g.kind].has(o.value));
-  if (g.kind === "journals") shown = shown.filter((o) => !o.extra || ui.journals.expanded || q);
+  if (g.kind === "journals" && !anyJournal) shown = shown.filter((o) => !o.extra || ui.journals.expanded || q);
   if (q) shown = shown.filter((o) => fold(o.label).includes(q));
   box.replaceChildren(...shown.map((o) => addChip(g.cls, o.label, o.n, () => pick(g, o))));
   if (!shown.length) box.append(el("span", { class: "none" }, q ? "Nothing matches." : "Everything here is selected."));
   if (g.collapse && !q) {
     fitRow(box, more, ui[g.kind], g.noun);
+  } else if (anyJournal && !q) {
+    fitRow(box, more, ui.journals, g.noun);
   } else if (g.kind === "journals" && !q) {
     box.classList.remove("collapsed");
     more.classList.toggle("hidden", extras === 0 && !ui.journals.expanded);
@@ -415,7 +443,9 @@ function renderConfig(cfg) {
   for (const [kind] of GROUPS) { draft[kind] = {}; for (const it of cfg[kind]) draft[kind][it.key] = it.enabled; }
   $("applies").textContent = "Applies to " + cfg.applies_to + (cfg.changed_at ? " Last changed " + cfg.changed_at.slice(0, 16).replace("T", " ") + " UTC." : "");
   const root = $("groups"); root.replaceChildren();
+  for (const k of Object.keys(cfgParts)) delete cfgParts[k];
   for (const [kind, cls, title, noun, findText, collapse] of GROUPS) {
+    if (!cfg[kind].length) continue;
     cfgUi[kind] = cfgUi[kind] || { expanded: false, find: "" };
     const sub = el("span", { class: "meta" });
     const input = el("input", { type: "search", name: "find-cfg-" + kind, placeholder: findText, "aria-label": findText, autocomplete: "off" });
@@ -477,9 +507,10 @@ $("save").addEventListener("click", async () => {
 $("discard").addEventListener("click", () => { if (loadedConfig) { renderConfig(loadedConfig); say(""); } });
 
 $("resetcfg").addEventListener("click", async () => {
-  if (!window.confirm("Switch every topic, journal, researcher and source back on?")) return;
+  if (!window.confirm("Switch everything back on?")) return;
   try { renderConfig(await api("/v1/newsletter/config", { method: "DELETE" })); say("Everything is back on.", "ok"); } catch (e) { fail(e); }
 });
 
 renderToken();
+showProfile();
 runSearch(0);

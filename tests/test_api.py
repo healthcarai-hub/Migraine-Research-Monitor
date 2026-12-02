@@ -42,7 +42,7 @@ def env(tmp_path, curt):
             base.update(kw)
             p = repo.merge_record(rec(**base), NOW - timedelta(days=days_ago)).paper
             p.first_seen_at = NOW - timedelta(days=days_ago)
-            repo.upsert_match(profile.id, p.id, gate_status=gate, language_status=lang, track=track, watched=watched, entities=list(entities),
+            repo.upsert_match(profile.id, p.id, first_matched_at=NOW - timedelta(days=days_ago), gate_status=gate, language_status=lang, track=track, watched=watched, entities=list(entities),
                               subjects=[{"code": c, "name": nm, "track": t, "terms": [], "specific": True} for c, nm, t in subjects])
             s.flush()
             ids[name] = p.id
@@ -64,7 +64,7 @@ def env(tmp_path, curt):
         s.add(m.PaperFulltext(paper_id=ids["watched"], status="full_text", format="jats_xml", provider="europepmc_fulltext", tier="free", rights="open", licence_key="cc-by",
                               print_allowed=True, words=5000, text="Full text body.\n\nSecond paragraph.", source_url="https://x/y", fetched_at=NOW))
         s.add(m.PaperFulltext(paper_id=ids["plain"], status="abstract_and_links_only"))
-        s.add(m.PaperSummary(paper_id=ids["watched"], model="qwen", prompt_version="v1", abstract_hash="h", text="A model-written summary of the watched paper."))
+        s.add(m.PaperSummary(paper_id=ids["watched"], field_id="migraine", model="qwen", prompt_version="v1", abstract_hash="h", text="A model-written summary of the watched paper."))
         s.add(m.PaperLink(paper_id=ids["watched"], kind="pdf", url="https://x/y.pdf", source="openalex", is_free=True))
         issue = m.Issue(profile_id=profile.id, issue_key="curt-2026-10-31", window_start=NOW - timedelta(days=7), window_end=NOW, status="published", subject="Digest",
                         html="<p>html body</p>", text="text body", stats={"counts": {"direct": 1}, "held_back": {"section cap (direct)": 3}, "left_out_as_stale": 2})

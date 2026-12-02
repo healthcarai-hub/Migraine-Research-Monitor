@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
-from .capabilities import Rights
+from .capabilities import Rights, Tier
 
 OK, NOT_AVAILABLE, NOT_PERMITTED, ERROR = "ok", "not_available", "not_permitted", "error"
 MIN_WORDS = 300  # anything shorter than this is an abstract, a stub or a failed conversion, not a paper
@@ -79,14 +79,42 @@ class FullTextPolicy:
     regardless_of_licence: bool = True
     print_licences: tuple[str, ...] = ("cc-by", "cc0")      # used only when regardless_of_licence is False
     allow_entitled_in_print: bool = False                    # used only when regardless_of_licence is False
-    store_entitled_text: bool = True                         # keep text obtained through a paid entitlement
 
     def print_allowed(self, r: FullTextResult) -> bool:
+        return self.allows(r.licence, r.rights)
+
+    def allows(self, licence: str | None, rights: str | None) -> bool:
+        """The same rule from what is stored with a text, so each profile judges one stored text by its own settings."""
         if self.regardless_of_licence:
             return True
-        if r.licence in self.print_licences:
+        if licence in self.print_licences:
             return True
-        return r.rights == Rights.ENTITLED and self.allow_entitled_in_print and r.licence is None
+        return rights == Rights.ENTITLED.value and self.allow_entitled_in_print and licence is None
+
+
+# --------------------------------------------------------------------------- the link a reader can open
+
+_FREE_AT_PUBLISHER = {"gold", "diamond", "hybrid", "bronze"}     # open-access states in which the publisher's own page is free
+
+
+def free_fulltext_url(*, pmcid: str | None, doi: str | None, oa_status: str | None, links: list[tuple[str, str, bool | None]],
+                      status: str | None = None, fmt: str | None = None, tier: str | None = None, rights: str | None = None, source_url: str | None = None) -> str | None:
+    """The best address where a reader can open the full text without paying, or None. `links` are (kind, url, is_free) of the paper.
+
+    Text we could only read through a paid entitlement never gives a link by itself, and neither does a provider's machine interface."""
+    web = lambda u: bool(u) and u.startswith(("https://", "http://"))
+    if pmcid:
+        return f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
+    held_free = status == "full_text" and tier == Tier.FREE.value and rights != Rights.ENTITLED.value
+    if held_free and fmt == "pdf_text" and web(source_url):
+        return source_url                                                  # the very PDF we read, checked to be this paper
+    for wanted in ("pdf", "article"):
+        for kind, url, is_free in links:
+            if kind == wanted and is_free and web(url):
+                return url
+    if doi and (oa_status in _FREE_AT_PUBLISHER or (held_free and fmt == "jats_xml")):
+        return f"https://doi.org/{doi}"                                    # open-access XML (Springer Nature): the reader gets the article page
+    return None
 
 
 # --------------------------------------------------------------------------- JATS

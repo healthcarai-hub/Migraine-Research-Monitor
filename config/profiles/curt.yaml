@@ -5,7 +5,10 @@ name: Curt Migraine Monitoring
 field: migraine
 language: en
 subjects: all
-fulltext:
+sources: [pubmed, europepmc, crossref, openalex, ctgov]   # discovery sources this profile searches; left out = all five
+monitor_journals: true         # false = journals are not searched, not scored and never mentioned in the newsletter
+monitor_researchers: true      # the same for researchers
+fulltext:                        # full text is always stored; these rules only decide what the printed edition may carry
   print_text_regardless_of_licence: true   # owner decision 2026-10-31: licences do not limit printing; every full text we hold is printable. false = use the two lines below
   # print_licences: [cc-by, cc0]           # only when the switch above is false
   # allow_entitled_in_print: false         # only when the switch above is false
@@ -39,6 +42,7 @@ newsletter:
   app_link:                                                    # the box under At a glance (owner decision 2026-10-31: there only, not in the outro)
     url: "https://api-production-c72b3.up.railway.app/app"
   print_edition:                   # the PDF attached to the Gmail draft: the same papers as the edition, laid out for paper (owner decisions 2026-11-05)
+    enabled: true                  # false = no PDF, and the newsletter shows no full-text counts
     title: Migraine Publication Watch
     recipient: Curt                # named in the reading guide: "what Curt monitors"
     label: Weekly research edition

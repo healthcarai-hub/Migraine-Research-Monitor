@@ -28,7 +28,15 @@ def cmd_db(args, settings: Settings) -> int:
         from .infrastructure.db import roles
         from .settings import PROJECT_ROOT
         if args.print_sql:
-            print(roles.preview_sql())
+            print(";\n".join(roles.drop_old_role_statements()) + ";" if args.drop_old else roles.preview_sql())
+            return 0
+        if args.drop_old:
+            try:
+                roles.drop_old_roles(settings.database_url)
+            except ValueError as exc:
+                print(exc)
+                return 2
+            print(f"dropped the old roles {', '.join(roles.OLD_ROLES)} and their policies")
             return 0
         try:
             roles.apply_roles(settings.database_url, PROJECT_ROOT / ".env", args.pooler_host, args.pooler_port)
@@ -150,8 +158,9 @@ def cmd_collect(args, settings: Settings) -> int:
 
 
 def cmd_status(args, settings: Settings) -> int:
+    own = [m.Run.profile_id == args.profile] if args.profile else []      # one profile's runs, or everyone's
     with session_scope(session_factory(settings)) as s:
-        for r in s.scalars(select(m.Run).order_by(m.Run.id.desc()).limit(args.runs)):
+        for r in s.scalars(select(m.Run).where(*own).order_by(m.Run.id.desc()).limit(args.runs)):
             st = r.stats or {}
             detail = (f"text {st.get('obtained', '-')}/{st.get('considered', '-')} re-checked {st.get('refreshed', '-')} new PMC IDs {st.get('pmcid_found', '-')}"
                       if r.kind == "fulltext" else f"new {st.get('new_papers', '-')} passed {st.get('passed_matches', '-')}")
@@ -159,7 +168,7 @@ def cmd_status(args, settings: Settings) -> int:
         print("papers:", s.scalar(select(func.count()).select_from(m.Paper)), " matches passed:",
               s.scalar(select(func.count()).select_from(m.ProfileMatch).where(m.ProfileMatch.gate_status == "passed")))
         if args.max_age_hours:       # watchdog: a schedule that stopped quietly must not go unnoticed
-            last = s.scalar(select(func.max(m.Run.finished_at)).where(m.Run.kind == "collect", m.Run.status.in_(["ok", "partial"])))
+            last = s.scalar(select(func.max(m.Run.finished_at)).where(m.Run.kind == "collect", m.Run.status.in_(["ok", "partial"]), *own))
             if last is not None and last.tzinfo is None:
                 last = last.replace(tzinfo=timezone.utc)
             age = None if last is None else (datetime.now(timezone.utc) - last).total_seconds() / 3600
@@ -315,15 +324,6 @@ def cmd_providers(args, settings: Settings) -> int:
 
 def cmd_fulltext(args, settings: Settings) -> int:
     profile, field = load_profile(settings.config_dir, args.profile)
-    if args.reapply_policy:   # no network: recompute which stored texts are printable under the profile's current policy
-        from .application.fulltext import policy_for
-        from .domain.capabilities import Rights
-        from .domain.fulltext import FullTextResult
-        policy = policy_for(profile)
-        with session_scope(session_factory(settings)) as s:
-            n = Repository(s).reapply_print_policy(lambda lic, rights: policy.print_allowed(FullTextResult("ok", "", licence=lic, rights=Rights(rights or "unknown"))))
-        print(f"{n} stored texts changed printable status")
-        return 0
     service = build_fulltext(settings)
     if args.dry_run:
         for title, route in service.routes(profile, limit=args.limit):
@@ -356,6 +356,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("db"); p.add_argument("action", choices=["upgrade", "check", "roles"])
     p.add_argument("--print-sql", action="store_true", help="roles: show the SQL without running it")
+    p.add_argument("--drop-old", action="store_true", help="roles: remove the old single-profile roles (only after the API uses the new ones)")
     p.add_argument("--pooler-host", help="roles: Supabase pooler host (aws-0-<region>.pooler.supabase.com); the connection strings written to .env then use it")
     p.add_argument("--pooler-port", type=int, default=5432, help="roles: 5432 = session mode (default, for servers that stay up), 6543 = transaction mode (for serverless functions)")
     p.set_defaults(fn=cmd_db)
@@ -371,7 +372,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile", default="curt"); p.add_argument("--date", help="window end (YYYY-MM-DD); default today UTC")
     p.add_argument("--overlap", type=int, help="days before the end date to include (default 3)"); p.add_argument("--sources"); p.add_argument("--paths")
     p.add_argument("--no-enrich", action="store_true"); p.add_argument("--trigger", default="manual"); p.set_defaults(fn=cmd_collect)
-    p = sub.add_parser("status"); p.add_argument("--runs", type=int, default=5)
+    p = sub.add_parser("status"); p.add_argument("--runs", type=int, default=5); p.add_argument("--profile", help="only this profile's runs; default: all")
     p.add_argument("--max-age-hours", type=float, default=0, help="exit 1 if no successful collection run finished within this many hours"); p.set_defaults(fn=cmd_status)
     p = sub.add_parser("papers"); p.add_argument("--profile", default="curt"); p.add_argument("--days", type=int, default=7); p.add_argument("--limit", type=int, default=50)
     p.add_argument("--all-types", action="store_true", help="include repository deposits, datasets and book chapters"); p.set_defaults(fn=cmd_papers)
@@ -381,7 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-refresh", action="store_true", help="skip the re-check for PMC IDs and free copies")
     p.add_argument("--verify-stored", action="store_true", help="check stored PDF/plain texts really belong to their papers and remove those that do not (no network)")
     p.add_argument("--recover-abstracts", action="store_true", help="find abstracts in full texts already stored, for papers that have none (no network)")
-    p.add_argument("--reapply-policy", action="store_true", help="recompute which stored texts are printable after a policy change (no network)"); p.set_defaults(fn=cmd_fulltext)
+    p.set_defaults(fn=cmd_fulltext)
     p = sub.add_parser("pmc-lag"); p.add_argument("--profile", default="curt"); p.set_defaults(fn=cmd_pmc_lag)
     p = sub.add_parser("newsletter"); p.add_argument("--profile", default="curt"); nl = p.add_subparsers(dest="nl", required=True)
     b = nl.add_parser("build"); b.add_argument("--week-ending", help="the edition date, YYYY-MM-DD; default: the profile's edition weekday (Friday for Curt) on or after today UTC"); b.add_argument("--rebuild", action="store_true", help="replace an unpublished issue")

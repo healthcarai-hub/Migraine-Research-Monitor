@@ -30,7 +30,7 @@ class PrintTextService:
     def model(self) -> str | None:
         return getattr(self.llm, "model", None)
 
-    def ensure(self, requests: list[PrintRequest]) -> dict[int, PrintText]:
+    def ensure(self, requests: list[PrintRequest], *, field_id: str = "") -> dict[int, PrintText]:
         """A printed text per paper that has an abstract and for which the model produced an acceptable one (cached ones included)."""
         out: dict[int, PrintText] = {}
         if self.llm is None:
@@ -41,6 +41,7 @@ class PrintTextService:
         with session_scope(self.factory) as s:
             cache = {(r.paper_id, r.prompt_version, r.abstract_hash): r.text for r in s.scalars(
                 select(m.PaperSummary).where(m.PaperSummary.model == self.model, m.PaperSummary.prompt_version.in_(set(PRINT_PROMPT_VERSIONS.values())),
+                                             m.PaperSummary.field_id == field_id,
                                              m.PaperSummary.paper_id.in_([r.paper_id for r in wanted])))}
         budget, cached, written, failed = self.max_per_run, 0, 0, 0
         for req in wanted:
@@ -64,7 +65,7 @@ class PrintTextService:
                 continue
             text.model = self.model
             with session_scope(self.factory) as s:    # saved as each one is produced, so a failed run keeps its work
-                s.add(m.PaperSummary(paper_id=req.paper_id, model=self.model or "", prompt_version=version, abstract_hash=h, text=json.dumps(text.to_dict())))
+                s.add(m.PaperSummary(paper_id=req.paper_id, field_id=field_id, model=self.model or "", prompt_version=version, abstract_hash=h, text=json.dumps(text.to_dict())))
             out[req.paper_id] = text
             written += 1
         log.info("print texts: %d written, %d from cache, %d not used (an excerpt of the abstract is printed instead)", written, cached, failed)

@@ -164,7 +164,7 @@ def test_papers_that_already_have_an_abstract_keep_it(factory, curt):
 def test_papers_with_undecided_relevance_are_fetched_so_their_abstract_can_be_found(factory, no_abstract):
     profile, field, pid = no_abstract
     with session_scope(factory) as s:
-        assert [p.id for p in Repository(s).fulltext_candidates(profile.id, exclude_types=[])] == [pid]
+        assert [p.id for p in Repository(s).fulltext_candidates(profile.id, digest_excluded=[])] == [pid]
 
 
 def test_backfill_recovers_abstracts_from_texts_already_stored(factory, no_abstract):
@@ -191,8 +191,9 @@ def test_edition_labels_full_text_and_pdf_derived_abstracts(factory, curt):
     pdf_abs = add(factory, profile, 4)
     intro = add(factory, profile, 5)
     with session_scope(factory) as s:
-        s.add(m.PaperFulltext(paper_id=full, status="full_text", rights="entitled", print_allowed=True, words=5000, text="x"))
-        s.add(m.PaperFulltext(paper_id=blocked, status="full_text", rights="open", print_allowed=False, words=5000, text="x"))
+        s.add(m.PaperFulltext(paper_id=full, status="full_text", rights="open", words=5000, text="x"))
+        s.get(m.Paper, full).pmcid = "PMC1"                                                    # a reader can open it
+        s.add(m.PaperFulltext(paper_id=blocked, status="full_text", rights="entitled", tier="premium", words=5000, text="x"))   # we hold it, a reader cannot open it
         s.get(m.Paper, pdf_abs).abstract_source = "pdf_abstract"
         s.get(m.Paper, intro).abstract_source = "pdf_intro"
     nl_svc(factory).build(profile, field, WEEK_END)
@@ -203,7 +204,8 @@ def test_edition_labels_full_text_and_pdf_derived_abstracts(factory, curt):
     def block_for(pid):
         title = f"Migraine study number {pid} with a sufficiently long title"
         i = text.index(title)
-        return text[i:i + 520]
+        end = text.find("Migraine study number", i + len(title))
+        return text[i:end if end > 0 else i + 520]            # this paper's own lines only
     assert "Full text available" in block_for(full) and "Full text available" not in block_for(none) and "Full text available" not in block_for(blocked)
     assert "Abstract recovered from the full text" in block_for(pdf_abs) and "No abstract: summary from the introduction" in block_for(intro)
     import re
@@ -362,7 +364,7 @@ def test_the_edition_labels_an_abstract_taken_from_the_opening_of_the_text(facto
     from research_agent.infrastructure.rendering import JinjaNewsletterRenderer
     with session_scope(factory) as s:
         mt, _ = Repository(s).upsert_match(profile.id, pid, gate_status="passed", language_status="ok", track="A", subjects=[], entities=[])
-        s.get(m.Paper, pid).first_seen_at = __import__("datetime").datetime(2026, 10, 28, tzinfo=__import__("datetime").timezone.utc)
+        mt.first_matched_at = __import__("datetime").datetime(2026, 10, 28, tzinfo=__import__("datetime").timezone.utc)
     r = NewsletterService(factory, JinjaNewsletterRenderer(), {}, now=lambda: __import__("datetime").datetime(2026, 10, 30, 18, tzinfo=__import__("datetime").timezone.utc)).build(profile, field, __import__("datetime").date(2026, 10, 30))
     with session_scope(factory) as s:
         html = s.get(m.Issue, r.issue_id).html

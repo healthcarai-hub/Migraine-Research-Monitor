@@ -149,6 +149,7 @@ class ProfileSearchSpec(Base):
 
 class Run(Base):
     __tablename__ = "runs"
+    __table_args__ = (Index("ix_runs_profile", "profile_id"),)
     id: Mapped[int] = pk()
     kind: Mapped[str] = mapped_column(String(20), default="collect")
     profile_id: Mapped[str | None] = mapped_column(ForeignKey("profiles.id"))
@@ -299,7 +300,7 @@ class PaperFulltext(Base):
     rights: Mapped[str | None] = mapped_column(String(10))  # open | entitled | unknown
     licence: Mapped[str | None] = mapped_column(String(300))  # licence URL as found
     licence_key: Mapped[str | None] = mapped_column(String(20))  # normalised: cc-by, cc-by-nc, ...
-    print_allowed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())  # may the print edition reproduce this text under the profile's policy
+    print_allowed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())  # as judged by the profile that fetched it; not read: each profile judges the licence and rights itself
     words: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     source_url: Mapped[str | None] = mapped_column(String(1000))
     text: Mapped[str | None] = mapped_column(Text)
@@ -334,12 +335,13 @@ class RetractionCheck(Base):
 # ---------------------------------------------------------------- newsletter
 
 class PaperSummary(Base):
-    """A generated summary, cached so rebuilding an edition never calls the model again. Keyed by what produced it: a changed abstract, model or prompt gets a new row."""
+    """A generated summary, cached so rebuilding an edition never calls the model again. Keyed by what produced it: a changed field, abstract, model or prompt gets a new row."""
 
     __tablename__ = "paper_summaries"
-    __table_args__ = (UniqueConstraint("paper_id", "model", "prompt_version", "abstract_hash"),)
+    __table_args__ = (UniqueConstraint("paper_id", "field_id", "model", "prompt_version", "abstract_hash", name="uq_paper_summaries_key"),)
     id: Mapped[int] = pk()
     paper_id: Mapped[int] = fk("papers.id")
+    field_id: Mapped[str] = mapped_column(String(64), default="", server_default="")     # the prompt names the field, so each field has its own text
     model: Mapped[str] = mapped_column(String(120))
     prompt_version: Mapped[str] = mapped_column(String(20))
     abstract_hash: Mapped[str] = mapped_column(String(40))

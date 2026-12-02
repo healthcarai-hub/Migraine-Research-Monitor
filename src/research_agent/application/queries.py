@@ -17,8 +17,10 @@ from ..domain.field_config import FieldConfig, ProfileConfig
 from ..domain.names import fold, words
 from ..domain.newsletter import DEFAULT_WEIGHTS, authors_short, format_pub, summarise
 from ..domain.selection import SOURCES
+from ..domain.summary import PROMPT_VERSION
 from ..infrastructure.db import models as m
 from ..infrastructure.db.session import session_scope
+from .fulltext import policy_for
 
 MAX_PAGE = 200
 SORTS = ("newest", "published", "relevance", "fulltext")
@@ -100,7 +102,7 @@ class QueryService:
             if key is None:
                 raise ValueError(f"unknown source '{v}' (one of {', '.join(SOURCES)})")
             keys.append(key)
-        return m.Paper.id.in_(select(m.PaperHit.paper_id).where(m.PaperHit.source.in_(keys))) if keys else None
+        return m.Paper.id.in_(select(m.PaperHit.paper_id).where(m.PaperHit.source.in_(keys), m.PaperHit.run_id.in_(self._own_runs()))) if keys else None
 
     def _topic_filter(self, values: list[str]):
         """Papers matched to at least one of the named search topics (the topic's code or its name). The stored subjects are JSON, so the match is on the text
@@ -146,9 +148,9 @@ class QueryService:
         base = (select(m.Paper, m.ProfileMatch, m.PaperFulltext).join(m.ProfileMatch, m.ProfileMatch.paper_id == m.Paper.id)
                 .join(m.PaperFulltext, m.PaperFulltext.paper_id == m.Paper.id, isouter=True).where(*self._visible(include_hidden)))
         if days is not None:
-            base = base.where(m.Paper.first_seen_at >= datetime.now(timezone.utc) - timedelta(days=days))
+            base = base.where(m.ProfileMatch.first_matched_at >= datetime.now(timezone.utc) - timedelta(days=days))
         if since is not None:
-            base = base.where(m.Paper.first_seen_at >= datetime.combine(since, datetime.min.time(), tzinfo=timezone.utc))
+            base = base.where(m.ProfileMatch.first_matched_at >= datetime.combine(since, datetime.min.time(), tzinfo=timezone.utc))
         if published_from is not None:
             base = base.where(m.Paper.published_date >= published_from)
         if published_to is not None:
@@ -185,13 +187,13 @@ class QueryService:
                      + case((m.PaperFulltext.status == "full_text", w["printable_full_text"]), else_=0))
         d = (lambda c: c.desc()) if direction == "desc" else (lambda c: c.asc())
         if sort == "newest":
-            order = [d(m.Paper.first_seen_at), d(m.Paper.id)]
+            order = [d(m.ProfileMatch.first_matched_at), d(m.Paper.id)]
         elif sort == "published":
             order = [m.Paper.published_date.is_(None), d(m.Paper.published_date), d(m.Paper.id)]
         elif sort == "relevance":
-            order = [d(relevance), m.Paper.first_seen_at.desc(), m.Paper.id.desc()]
+            order = [d(relevance), m.ProfileMatch.first_matched_at.desc(), m.Paper.id.desc()]
         else:
-            order = [d(case((m.PaperFulltext.status == "full_text", 1), else_=0)), m.Paper.first_seen_at.desc(), m.Paper.id.desc()]
+            order = [d(case((m.PaperFulltext.status == "full_text", 1), else_=0)), m.ProfileMatch.first_matched_at.desc(), m.Paper.id.desc()]
         with session_scope(self.factory) as s:
             total = s.scalar(select(func.count()).select_from(base.order_by(None).subquery()))
             rows = s.execute(base.add_columns(relevance.label("relevance")).order_by(*order).limit(limit).offset(offset)).all()
@@ -209,18 +211,18 @@ class QueryService:
             for (t,) in s.execute(select(m.ProfileMatch.entity_tags).join(m.Paper, m.ProfileMatch.paper_id == m.Paper.id).where(*visible, m.ProfileMatch.entity_tags != "")):
                 tags.update(x for x in t.split("|") if x)
             by_source = dict(s.execute(select(m.PaperHit.source, func.count(m.PaperHit.paper_id.distinct())).join(m.ProfileMatch, m.ProfileMatch.paper_id == m.PaperHit.paper_id)
-                                       .join(m.Paper, m.Paper.id == m.PaperHit.paper_id).where(*visible).group_by(m.PaperHit.source)).all())
+                                       .join(m.Paper, m.Paper.id == m.PaperHit.paper_id).where(*visible, m.PaperHit.run_id.in_(self._own_runs())).group_by(m.PaperHit.source)).all())
             topics: Counter[str] = Counter()
             for (subs,) in s.execute(select(m.ProfileMatch.subjects).join(m.Paper, m.ProfileMatch.paper_id == m.Paper.id).where(*visible)):
                 topics.update(x.get("code") for x in subs or [] if x.get("code"))
-            lo, hi, first, last, total = s.execute(select(func.min(m.Paper.published_date), func.max(m.Paper.published_date), func.min(m.Paper.first_seen_at),
-                                                          func.max(m.Paper.first_seen_at), func.count()).join(m.ProfileMatch, m.ProfileMatch.paper_id == m.Paper.id).where(*visible)).one()
+            lo, hi, first, last, total = s.execute(select(func.min(m.Paper.published_date), func.max(m.Paper.published_date), func.min(m.ProfileMatch.first_matched_at),
+                                                          func.max(m.ProfileMatch.first_matched_at), func.count()).join(m.ProfileMatch, m.ProfileMatch.paper_id == m.Paper.id).where(*visible)).one()
         day = lambda x: x.isoformat() if x else None
         return {"papers": total,
                 "journals_in_database": [{"name": n, "papers": c} for n, c in journals],
                 "followed_journals": [{"key": j.key, "name": j.name, "papers": tags[f"journal:{j.key}"]} for j in self.profile.journals],
                 "researchers": [{"key": r.key, "name": r.name, "papers": tags[f"researcher:{r.key}"]} for r in self.profile.researchers],
-                "sources": [{"key": k, "name": n, "papers": by_source.get(k, 0)} for k, n in SOURCES.items()],
+                "sources": [{"key": k, "name": SOURCES[k], "papers": by_source.get(k, 0)} for k in self.profile.sources],
                 "topics": [{"code": t.code, "name": t.name, "papers": topics[t.code]} for t in self.field.subjects],
                 "published_between": [day(lo), day(hi)], "stored_between": [iso(first), iso(last)],
                 "sort": list(SORTS), "direction": ["desc", "asc"]}
@@ -237,7 +239,7 @@ class QueryService:
             notice = s.scalar(select(m.Paper).where(m.Paper.retraction_target_id == p.id, m.Paper.is_retraction_notice.is_(True)))
             sent = s.execute(select(m.Issue.issue_key, m.IssueItem.role, m.IssueItem.section).join(m.Issue, m.Issue.id == m.IssueItem.issue_id)
                              .where(m.IssueItem.paper_id == p.id, m.IssueItem.profile_id == self.profile.id).order_by(m.Issue.window_end)).all()
-            hits = s.execute(select(m.PaperHit.source, m.PaperHit.path, func.count()).where(m.PaperHit.paper_id == p.id).group_by(m.PaperHit.source, m.PaperHit.path)).all()
+            hits = s.execute(select(m.PaperHit.source, m.PaperHit.path, func.count()).where(m.PaperHit.paper_id == p.id, m.PaperHit.run_id.in_(self._own_runs())).group_by(m.PaperHit.source, m.PaperHit.path)).all()
             out.update({
                 "abstract": p.abstract or "", "abstract_source": p.abstract_source, "language": list(p.languages or []), "publication_types": list(p.pub_types or []),
                 "authors_full": [{"family": a.get("family"), "given": a.get("given"), "orcid": a.get("orcid")} for a in (p.authors or [])],
@@ -257,7 +259,7 @@ class QueryService:
             if ft is None or ft.status != "full_text":
                 return None
             return {"paper_id": paper_id, "provider": ft.provider, "tier": ft.tier, "rights": ft.rights, "licence": ft.licence_key, "licence_url": ft.licence,
-                    "printable": bool(ft.print_allowed), "format": ft.format, "words": ft.words, "source_url": ft.source_url, "fetched_at": iso(ft.fetched_at), "text": ft.text or ""}
+                    "printable": self._printable(ft), "format": ft.format, "words": ft.words, "source_url": ft.source_url, "fetched_at": iso(ft.fetched_at), "text": ft.text or ""}
 
     # ------------------------------------------------------------------ retractions
     def retractions(self, *, limit: int = 50, offset: int = 0) -> Page:
@@ -267,7 +269,7 @@ class QueryService:
                 .where(m.ProfileMatch.profile_id == self.profile.id, m.ProfileMatch.gate_status == "passed", m.Paper.is_retracted.is_(True), m.Paper.is_retraction_notice.is_(False)))
         with session_scope(self.factory) as s:
             total = s.scalar(select(func.count()).select_from(base.subquery()))
-            rows = s.execute(base.order_by(m.Paper.first_seen_at.desc()).limit(limit).offset(offset)).all()
+            rows = s.execute(base.order_by(m.ProfileMatch.first_matched_at.desc()).limit(limit).offset(offset)).all()
             notices = {n.retraction_target_id: n for n in s.scalars(select(m.Paper).where(m.Paper.retraction_target_id.in_([p.id for p, _, _ in rows] or [0]), m.Paper.is_retraction_notice.is_(True)))}
             items = []
             for p, mt, ft in rows:
@@ -327,12 +329,19 @@ class QueryService:
 
     def profile_summary(self) -> dict[str, Any]:
         return {"id": self.profile.id, "name": self.profile.name, "field": {"id": self.field.id, "name": self.field.name},
+                "monitor_journals": self.profile.monitor_journals, "monitor_researchers": self.profile.monitor_researchers, "sources": list(self.profile.sources),
                 "journals": [{"key": j.key, "name": j.name, "track": j.track, "tier": j.tier, "issns": j.issns} for j in self.profile.journals],
                 "researchers": [{"key": r.key, "name": r.name, "track": r.track} for r in self.profile.researchers],
                 "subjects": [{"code": x.code, "name": x.name, "track": x.track} for x in self.field.subjects],
                 "hidden_content_types": list(self.profile.digest.exclude_content_types)}
 
     # ------------------------------------------------------------------ helpers
+    def _printable(self, ft: m.PaperFulltext) -> bool:
+        return policy_for(self.profile).allows(ft.licence_key, ft.rights)
+
+    def _own_runs(self):
+        return select(m.Run.id).where(m.Run.profile_id == self.profile.id)
+
     @staticmethod
     def _link(p: m.Paper) -> dict[str, Any]:
         return {"paper_id": p.id, "title": p.title, "url": f"https://doi.org/{p.doi}" if p.doi else p.url}
@@ -343,10 +352,11 @@ class QueryService:
                 "created_at": iso(i.created_at), "published_at": iso(i.published_at), "sent_at": iso(i.sent_at), "held_back": (i.stats or {}).get("held_back", {}),
                 "left_out_as_stale": (i.stats or {}).get("left_out_as_stale", 0)}
 
-    @staticmethod
-    def _summaries(s: Session, ids: list[int]) -> dict[int, str]:
+    def _summaries(self, s: Session, ids: list[int]) -> dict[int, str]:
+        """The newest digest summary written for this field. The table also holds the printed edition's texts (other prompt versions): not summaries."""
         out: dict[int, str] = {}
-        for r in s.scalars(select(m.PaperSummary).where(m.PaperSummary.paper_id.in_(ids or [0])).order_by(m.PaperSummary.id)):
+        for r in s.scalars(select(m.PaperSummary).where(m.PaperSummary.paper_id.in_(ids or [0]), m.PaperSummary.field_id == self.field.id,
+                                                        m.PaperSummary.prompt_version == PROMPT_VERSION).order_by(m.PaperSummary.id)):
             out[r.paper_id] = r.text
         return out
 
@@ -359,8 +369,8 @@ class QueryService:
                 watched.append({"type": "researcher", "name": self._researchers[e["key"]].name})
         text = bool(ft and ft.status == "full_text")
         return {"id": p.id, "title": p.title, "journal": html.unescape(p.journal) if p.journal else p.journal, "authors": authors_short(p.authors or []), "published": format_pub(p.published_label), "published_date": p.published_date.isoformat() if p.published_date else None,
-                "first_seen_at": iso(p.first_seen_at), "doi": p.doi, "pmid": p.pmid, "pmcid": p.pmcid, "nct_id": p.nct_id,
+                "first_seen_at": iso(mt.first_matched_at), "doi": p.doi, "pmid": p.pmid, "pmcid": p.pmcid, "nct_id": p.nct_id,
                 "url": f"https://doi.org/{p.doi}" if p.doi else p.url, "kind": p.kind, "content_type": p.content_type, "track": mt.track, "exploratory": mt.exploratory,
                 "subjects": [x["name"] for x in (mt.subjects or []) if x.get("specific", True)], "watched": watched, "retracted": p.is_retracted, "preprint": p.kind == "preprint",
                 "summary": model_summary or summarise(p.abstract or "") or None, "summary_source": "model" if model_summary else ("abstract" if p.abstract else None),
-                "full_text": {"available": text, "printable": bool(text and ft.print_allowed), "words": ft.words if text else 0, "format": ft.format if text else None, "provider": ft.provider if text else None}}
+                "full_text": {"available": text, "printable": bool(text and self._printable(ft)), "words": ft.words if text else 0, "format": ft.format if text else None, "provider": ft.provider if text else None}}

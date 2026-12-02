@@ -34,15 +34,16 @@ class SummaryService:
     def model(self) -> str | None:
         return getattr(self.llm, "model", None)
 
-    def ensure(self, requests: list[SummaryRequest]) -> tuple[dict[int, SummaryResult], SummaryReport]:
-        """Return a summary-or-None per paper id. Model-written summaries are cached in the database as they are produced, so a failed run keeps its work."""
+    def ensure(self, requests: list[SummaryRequest], *, field_id: str = "") -> tuple[dict[int, SummaryResult], SummaryReport]:
+        """Return a summary-or-None per paper id. Model-written summaries are cached in the database as they are produced, so a failed run keeps its work.
+        The cache is per field: the prompt names the field, so a paper two fields share gets its own summary in each."""
         report, out = SummaryReport(), {}
         if self.llm is None:
             return out, report
         budget = self.max_per_run
         with session_scope(self.factory) as s:
             cache = {(r.paper_id, r.abstract_hash): r.text for r in s.scalars(
-                select(m.PaperSummary).where(m.PaperSummary.model == self.model, m.PaperSummary.prompt_version == PROMPT_VERSION,
+                select(m.PaperSummary).where(m.PaperSummary.model == self.model, m.PaperSummary.prompt_version == PROMPT_VERSION, m.PaperSummary.field_id == field_id,
                                              m.PaperSummary.paper_id.in_([r.paper_id for r in requests] or [0])))}
         for req in requests:
             if not req.abstract.strip():
@@ -63,7 +64,7 @@ class SummaryService:
                     report.reasons.append(f"paper {req.paper_id}: {res.detail}")
                 continue
             with session_scope(self.factory) as s:
-                s.add(m.PaperSummary(paper_id=req.paper_id, model=self.model, prompt_version=PROMPT_VERSION, abstract_hash=h, text=res.text))
+                s.add(m.PaperSummary(paper_id=req.paper_id, field_id=field_id, model=self.model, prompt_version=PROMPT_VERSION, abstract_hash=h, text=res.text))
             out[req.paper_id] = res
             report.generated += 1
         return out, report

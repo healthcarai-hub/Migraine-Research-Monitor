@@ -113,19 +113,20 @@ def sql():
 
 
 def test_the_read_role_can_only_read_the_tables_the_api_shows():
-    joined = "\n".join(s for s in sql() if "curt_api_read" in s)
+    joined = "\n".join(s for s in sql() if "research_api_read" in s)
     assert ("GRANT SELECT ON papers, profile_matches, paper_fulltext, paper_summaries, paper_links, paper_hits, issues, issue_items, runs, newsletter_selections "
-            "TO curt_api_read") in joined
+            "TO research_api_read") in joined
     assert "default_transaction_read_only = on" in joined and "SUPERUSER" not in joined and "BYPASSRLS" not in joined
     assert "INSERT" not in joined and "UPDATE" not in joined and "DELETE" not in joined
-    assert joined.count("CREATE POLICY curt_api_read") == len(roles.READ_TABLES) and "FOR SELECT" in joined and "FOR ALL" not in joined
+    assert joined.count("CREATE POLICY research_api_read") == len(roles.READ_TABLES) and "FOR SELECT" in joined and "FOR ALL" not in joined
 
 
 def test_the_config_role_can_only_touch_the_newsletter_switches_table():
-    joined = "\n".join(s for s in sql() if "curt_api_config" in s)
-    assert "GRANT SELECT, INSERT, UPDATE, DELETE ON newsletter_selections TO curt_api_config" in joined
+    joined = "\n".join(s for s in sql() if "research_api_config" in s)
+    assert "GRANT SELECT, INSERT, UPDATE, DELETE ON newsletter_selections TO research_api_config" in joined
     assert "papers" not in joined and "profile_matches" not in joined
-    assert "CREATE POLICY curt_api_config ON newsletter_selections FOR ALL TO curt_api_config USING (true) WITH CHECK (true)" in joined
+    own = "(profile_id = current_setting('app.profile_id', true))"
+    assert f"CREATE POLICY research_api_config ON newsletter_selections FOR ALL TO research_api_config USING {own} WITH CHECK {own}" in joined
     assert "BYPASSRLS" not in joined and "default_transaction_read_only = off" in joined
 
 
@@ -147,10 +148,10 @@ def test_the_preview_shows_a_placeholder_never_a_password():
 
 
 def test_role_urls_keep_the_pooler_project_suffix_and_the_rest_of_the_address():
-    direct = roles.role_url("postgresql+psycopg://postgres:ownerpw@db.abc.supabase.co:5432/postgres", "curt_api_read", "newpw")
-    assert direct == "postgresql+psycopg://curt_api_read:newpw@db.abc.supabase.co:5432/postgres" and "ownerpw" not in direct
-    pooled = roles.role_url("postgresql://postgres.abcref:ownerpw@aws-0-eu.pooler.supabase.com:5432/postgres", "curt_api_config", "p2")
-    assert pooled == "postgresql://curt_api_config.abcref:p2@aws-0-eu.pooler.supabase.com:5432/postgres"
+    direct = roles.role_url("postgresql+psycopg://postgres:ownerpw@db.abc.supabase.co:5432/postgres", "research_api_read", "newpw")
+    assert direct == "postgresql+psycopg://research_api_read:newpw@db.abc.supabase.co:5432/postgres" and "ownerpw" not in direct
+    pooled = roles.role_url("postgresql://postgres.abcref:ownerpw@aws-0-eu.pooler.supabase.com:5432/postgres", "research_api_config", "p2")
+    assert pooled == "postgresql://research_api_config.abcref:p2@aws-0-eu.pooler.supabase.com:5432/postgres"
 
 
 def test_env_values_are_set_in_place_and_everything_else_is_kept(tmp_path):
@@ -204,7 +205,7 @@ def test_a_refused_step_reports_the_database_message_and_never_the_password(monk
 
 
 def test_roles_with_elevated_rights_are_refused_and_nothing_is_written(monkeypatch, tmp_path):
-    monkeypatch.setattr(roles, "create_engine", lambda *a, **k: _Engine(_Conn(bad_roles=["curt_api_read"])))
+    monkeypatch.setattr(roles, "create_engine", lambda *a, **k: _Engine(_Conn(bad_roles=["research_api_read"])))
     with pytest.raises(RuntimeError, match="elevated rights"):
         roles.apply_roles("postgresql://postgres:x@h/db", tmp_path / ".env")
     assert not (tmp_path / ".env").exists()
@@ -215,5 +216,5 @@ def test_a_good_run_writes_both_urls_with_the_new_passwords(monkeypatch, tmp_pat
     monkeypatch.setattr(roles, "create_engine", lambda *a, **k: _Engine(conn))
     roles.apply_roles("postgresql://postgres.ref:ownerpw@pool.example:5432/postgres", tmp_path / ".env")
     env = dict(line.split("=", 1) for line in (tmp_path / ".env").read_text(encoding="utf8").splitlines())
-    assert env["API_DATABASE_URL"].startswith("postgresql://curt_api_read.ref:") and env["API_ADMIN_DATABASE_URL"].startswith("postgresql://curt_api_config.ref:")
+    assert env["API_DATABASE_URL"].startswith("postgresql://research_api_read.ref:") and env["API_ADMIN_DATABASE_URL"].startswith("postgresql://research_api_config.ref:")
     assert "ownerpw" not in "".join(env.values()) and len(conn.ran) > 10

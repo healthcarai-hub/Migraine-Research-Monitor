@@ -15,7 +15,7 @@
   <table class="stats"><tr>
     <td class="stat"><b>{{ view.counts.papers }}</b>papers in this edition</td>
     <td class="stat"><b>{{ view.counts.high }}</b>High priority</td>
-    <td class="stat"><b>{{ view.counts.monitored }}</b>from monitored journals or researchers</td>
+    {% if view.monitored_kinds %}<td class="stat"><b>{{ view.counts.monitored }}</b>from monitored {{ view.monitored_kinds | join('s or ') }}s</td>{% endif %}
     <td class="stat"><b>{{ view.counts.retractions }}</b>retraction{{ 's' if view.counts.retractions != 1 }}</td>
   </tr></table>
   <h2>At a glance</h2>
@@ -35,11 +35,11 @@
   {% endif %}
   <h2 style="margin-top:0">How to read this edition</h2>
   <div class="legend">
-    <div><b>Priority</b> shows how closely a paper matches what {{ view.recipient }} monitors. <b>High</b> papers get a full page, <b>Medium</b> papers a short card, <b>Listed</b> papers a line. It is a working guide, not a clinical judgement.</div>
+    <div><b>Priority</b> shows how closely a paper matches what {{ view.recipient }} {{ 'monitors' if view.monitored_kinds else 'follows' }}. <b>High</b> papers get a full page, <b>Medium</b> papers a short card, <b>Listed</b> papers a line. It is a working guide, not a clinical judgement.</div>
     <div><b>QR code</b> (bottom right of each card). Scan it to open the <b>full text (PDF)</b> when we found a free copy. If there is none, it opens the paper's <b>article page</b>. The <b>DOI</b> is always printed in full.</div>
     <div><b>In brief.</b> A short plain-language description of each paper, written by a language model from its abstract and checked against it, so every number must appear in the abstract. Papers without an abstract say so.</div>
     <div><b>Chips under a title</b> show why we picked the paper up, by colour and shape. More than {{ view.max_chips }} are shortened to "+N more".
-      <div class="chips" style="margin-bottom:0"><span class="chip journal">monitored journal</span><span class="chip researcher">monitored researcher</span><span class="chip source">first source that found it</span><span class="chip topic">matching subject</span><span class="chip more">+N more</span></div></div>
+      <div class="chips" style="margin-bottom:0">{% for kind in view.monitored_kinds %}<span class="chip {{ kind }}">monitored {{ kind }}</span>{% endfor %}<span class="chip source">first source that found it</span><span class="chip topic">matching subject</span><span class="chip more">+N more</span></div></div>
   </div>
   <h2 class="sources">Where this week's papers came from</h2>
   {% if view.sources %}

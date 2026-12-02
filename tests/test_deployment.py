@@ -17,9 +17,9 @@ from research_agent.infrastructure.db.roles import project_ref, role_url
 from research_agent.infrastructure.db.session import engine_options, make_engine, make_session_factory, session_scope
 from research_agent.settings import PROJECT_ROOT, Settings
 
-DIRECT = "postgresql+psycopg://curt_api_read:pw@db.abcdefgh.supabase.co:5432/postgres"
-SESSION_POOL = "postgresql+psycopg://curt_api_read.abcdefgh:pw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres"
-TX_POOL = "postgresql+psycopg://curt_api_read.abcdefgh:pw@aws-0-eu-west-1.pooler.supabase.com:6543/postgres"
+DIRECT = "postgresql+psycopg://research_api_read:pw@db.abcdefgh.supabase.co:5432/postgres"
+SESSION_POOL = "postgresql+psycopg://research_api_read.abcdefgh:pw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres"
+TX_POOL = "postgresql+psycopg://research_api_read.abcdefgh:pw@aws-0-eu-west-1.pooler.supabase.com:6543/postgres"
 
 
 @pytest.fixture(autouse=True)
@@ -63,15 +63,15 @@ def test_project_reference_comes_from_the_pooler_user_or_the_direct_host():
 
 def test_role_urls_point_at_the_session_pooler_by_default_and_can_use_the_transaction_pooler():
     owner = "postgresql+psycopg://postgres:ownerpw@db.abcdefgh.supabase.co:5432/postgres"
-    url = role_url(owner, "curt_api_read", "newpw", pooler_host="aws-0-eu-west-1.pooler.supabase.com")
-    assert url == "postgresql+psycopg://curt_api_read.abcdefgh:newpw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres" and "ownerpw" not in url
-    tx = role_url(owner, "curt_api_config", "p", pooler_host="aws-0-eu-west-1.pooler.supabase.com", pooler_port=6543)
-    assert tx.endswith("@aws-0-eu-west-1.pooler.supabase.com:6543/postgres") and "curt_api_config.abcdefgh" in tx
+    url = role_url(owner, "research_api_read", "newpw", pooler_host="aws-0-eu-west-1.pooler.supabase.com")
+    assert url == "postgresql+psycopg://research_api_read.abcdefgh:newpw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres" and "ownerpw" not in url
+    tx = role_url(owner, "research_api_config", "p", pooler_host="aws-0-eu-west-1.pooler.supabase.com", pooler_port=6543)
+    assert tx.endswith("@aws-0-eu-west-1.pooler.supabase.com:6543/postgres") and "research_api_config.abcdefgh" in tx
 
 
 def test_a_pooler_url_needs_a_known_project_reference():
     with pytest.raises(ValueError, match="project reference"):
-        role_url("postgresql://postgres:x@localhost/db", "curt_api_read", "p", pooler_host="h.pooler.supabase.com")
+        role_url("postgresql://postgres:x@localhost/db", "research_api_read", "p", pooler_host="h.pooler.supabase.com")
 
 
 # ---------------------------------------------------------------- the Docker image and CI
@@ -139,7 +139,7 @@ def test_the_daily_job_updates_the_schema_and_profile_then_collects_with_the_con
 def test_the_weekly_job_checks_freshness_first_then_full_text_then_builds_and_only_drafts_with_gmail_set_up():
     plain = jobs.weekly_steps(Settings(database_url="sqlite://", job_fulltext_limit=300), "curt", "2026-10-30")
     assert [lbl for lbl, _ in plain] == ["freshness guard", "database schema", "full text", "build the edition"]
-    assert plain[0][1] == ["status", "--runs", "1", "--max-age-hours", "12"] and plain[2][1] == ["fulltext", "--profile", "curt", "--limit", "300"]
+    assert plain[0][1] == ["status", "--profile", "curt", "--runs", "1", "--max-age-hours", "12"] and plain[2][1] == ["fulltext", "--profile", "curt", "--limit", "300"]
     assert plain[3][1] == ["newsletter", "--profile", "curt", "build", "--week-ending", "2026-10-30"]
     gmail = jobs.weekly_steps(Settings(database_url="sqlite://", google_refresh_token="x"), "curt", "2026-10-30")
     assert gmail[-1][1] == ["newsletter", "--profile", "curt", "publish", "curt-2026-10-30", "--to", "gmail"] and len(gmail) == 5
@@ -226,9 +226,9 @@ def add_run(factory, hours_ago, status="ok", kind="collect"):
                     started_at=now - timedelta(hours=hours_ago + 0.1), finished_at=now - timedelta(hours=hours_ago)))
 
 
-def status(settings, factory, monkeypatch, max_age_hours=0):
+def status(settings, factory, monkeypatch, max_age_hours=0, profile=None):
     monkeypatch.setattr("research_agent.cli.session_factory", lambda _s: factory)
-    return cmd_status(Namespace(runs=3, max_age_hours=max_age_hours), settings)
+    return cmd_status(Namespace(runs=3, max_age_hours=max_age_hours, profile=profile), settings)
 
 
 def test_the_check_passes_when_a_collection_finished_recently(db, monkeypatch, capsys):

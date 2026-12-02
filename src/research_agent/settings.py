@@ -18,6 +18,12 @@ def _secret() -> str | None:
 _EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 
 
+def split_token(entry: str, default_profile: str) -> tuple[str, str]:
+    """An API_TOKENS entry is 'profile:token'; a bare token belongs to API_PROFILE. (Generated tokens never contain a colon.)"""
+    profile, sep, token = entry.partition(":")
+    return (profile.strip(), token.strip()) if sep else (default_profile, entry)
+
+
 def parse_recipients(raw: str) -> tuple[str, ...]:
     """'a@x.org, b@y.com' -> ('a@x.org', 'b@y.com'). Only plain addresses are accepted, so nothing odd can end up in a mail header."""
     out = tuple(x.strip() for x in raw.split(",") if x.strip())
@@ -58,7 +64,7 @@ class Settings:
     google_refresh_token: str | None = _secret()   # Gmail draft publishing (drafts only)
     outputs_dir: Path = PROJECT_ROOT / "outputs"
     # ---- application API (read-only). It refuses to start without a token.
-    api_tokens: tuple[str, ...] = field(default=(), repr=False)   # comma separated in API_TOKENS; clients send 'Authorization: Bearer <token>'
+    api_tokens: tuple[str, ...] = field(default=(), repr=False)   # comma separated 'profile:token' in API_TOKENS; clients send 'Authorization: Bearer <token>'
     api_admin_tokens: tuple[str, ...] = field(default=(), repr=False)   # API_ADMIN_TOKENS: these may also change the newsletter settings; empty = nobody can
     api_database_url: str | None = None                            # API_DATABASE_URL: the connection for all data routes (a read-only role); default DATABASE_URL
     api_rate_limit_per_minute: int = 120                           # requests per client address per minute; 0 = off
@@ -68,7 +74,7 @@ class Settings:
     job_overlap_days: int = 3                                      # JOB_OVERLAP_DAYS: how far back the daily collection looks
     job_fulltext_limit: int = 500                                  # JOB_FULLTEXT_LIMIT: papers the weekly full-text pass handles per run
     api_admin_database_url: str | None = None                     # API_ADMIN_DATABASE_URL: the connection used for those changes (a role limited to newsletter_selections); default DATABASE_URL
-    api_profile: str = "curt"                                     # the profile the API serves (one in v1)
+    api_profile: str = "curt"                                     # the profile of a token written without a 'profile:' prefix
     api_cors_origins: tuple[str, ...] = ()                        # browser front ends allowed to call the API
     api_docs: bool = False                                        # serve /docs and /openapi.json (off by default)
     # ---- routing overrides

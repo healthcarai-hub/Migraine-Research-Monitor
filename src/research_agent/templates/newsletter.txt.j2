@@ -18,7 +18,8 @@ No new papers matched this week.
 
 AT A GLANCE: EDITION COVERAGE SUMMARY
 -------------------------------------
-{{ glance.total }} publication{{ '' if glance.total == 1 else 's' }} in this edition | {{ glance.full_text }} with full text available | {{ glance.followed }} from monitored journals or researchers | {{ glance.sources | length }} retrieval source{{ '' if glance.sources | length == 1 else 's' }} contributing
+{% for big, _, words in glance.tiles %}{{ big }} {{ words }}{{ '' if loop.last else ' | ' }}{% endfor %}
+
 
 Retrieval sources (a publication may be retrieved by more than one source, so these add up to more than the total):
 {% for name, coverage, n in glance.sources %}
@@ -49,7 +50,7 @@ Monitored researchers:
 
 
 {{ cfg.app_link.title | upper }}
-{{ cfg.app_link.text }}
+{{ app_text }}
 {{ cfg.app_link.button }}: {{ cfg.app_link.url }}
 {% if cfg.app_link.note %}{{ cfg.app_link.note }}
 {% endif %}

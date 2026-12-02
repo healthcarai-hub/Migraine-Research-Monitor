@@ -57,4 +57,5 @@ def build_specs(profile: ProfileConfig, field: FieldConfig, *, sources: set[str]
             specs.append(SearchSpec("researcher", "openalex", r.name,
                                     {"filter": "author.id:" + "|".join(r.openalex_ids) + ",title_and_abstract.search:" + "|".join(words)},
                                     confidence="id", meta=meta))
-    return [s for s in specs if (not sources or s.source in sources) and (not paths or s.path in paths)]
+    # the profile's own source list always applies; `sources` and `paths` can only narrow one run further
+    return [s for s in specs if s.source in profile.sources and (not sources or s.source in sources) and (not paths or s.path in paths)]

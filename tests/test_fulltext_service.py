@@ -160,11 +160,11 @@ def test_in_cautious_mode_the_profile_can_allow_entitled_text_in_print(factory, 
     assert rows(factory)[ids[0]].print_allowed is True
 
 
-def test_policy_refusing_to_store_entitled_text(factory, seeded):
+def test_text_is_stored_whatever_the_profile_may_print(factory, seeded):
     profile, ids = seeded
-    strict = profile.model_copy(update={"fulltext": profile.fulltext.model_copy(update={"store_entitled_text": False})})
-    summary = svc(factory, FakeProvider("paid", 1, tier=Tier.PREMIUM, rights=Rights.ENTITLED, licence=None)).run(strict)
-    assert summary.obtained == 0 and rows(factory)[ids[0]].status == "abstract_and_links_only" and rows(factory)[ids[0]].text is None
+    summary = svc(factory, FakeProvider("paid", 1, tier=Tier.PREMIUM, rights=Rights.ENTITLED, licence=None)).run(cautious(profile))
+    r = rows(factory)[ids[0]]
+    assert summary.obtained == 3 and r.status == "full_text" and r.text and r.print_allowed is False
 
 
 def test_restrictive_licences_do_not_block_printing_by_default_but_are_recorded(factory, seeded):
@@ -181,15 +181,13 @@ def test_in_cautious_mode_a_restrictive_licence_is_kept_but_not_printable(factor
     assert r.status == "full_text" and r.licence_key == "cc-by-nc-nd" and r.print_allowed is False
 
 
-def test_reapplying_the_policy_changes_stored_texts_without_any_fetching(factory, seeded):
+def test_each_profile_judges_one_stored_text_by_its_own_rule(factory, seeded):
     from research_agent.application.fulltext import policy_for
     profile, ids = seeded
-    svc(factory, FakeProvider("nc", 1, licence="cc-by-nc-nd")).run(cautious(profile))
-    assert rows(factory)[ids[0]].print_allowed is False
-    policy = policy_for(profile)                       # the default: print regardless of licence
-    with session_scope(factory) as s:
-        n = Repository(s).reapply_print_policy(lambda lic, rights: policy.print_allowed(FullTextResult(OK, "", licence=lic, rights=Rights(rights or "unknown"))))
-    assert n == 3 and all(r.print_allowed for r in rows(factory).values())
+    svc(factory, FakeProvider("nc", 1, licence="cc-by-nc-nd")).run(profile)
+    r = rows(factory)[ids[0]]
+    assert policy_for(profile).allows(r.licence_key, r.rights)                      # print regardless of licence
+    assert not policy_for(cautious(profile)).allows(r.licence_key, r.rights)        # the same stored text, a cautious profile
 
 
 def test_a_crashing_provider_does_not_stop_the_batch(factory, seeded):
@@ -199,7 +197,7 @@ def test_a_crashing_provider_does_not_stop_the_batch(factory, seeded):
     assert summary.obtained == 3 and summary.by_provider["buggy"][ERROR] == 3
 
 
-def test_already_fetched_trials_and_excluded_types_are_not_candidates(factory, seeded, curt):
+def test_fetched_papers_and_trials_are_not_candidates_but_every_content_type_is(factory, seeded, curt):
     profile, ids = seeded
     with session_scope(factory) as s:
         repo = Repository(s)
@@ -209,8 +207,9 @@ def test_already_fetched_trials_and_excluded_types_are_not_candidates(factory, s
             repo.upsert_match(profile.id, p.id, gate_status="passed", language_status="ok", track="A", subjects=[], entities=[])
     p = FakeProvider("any", 1)
     summary = svc(factory, p).run(profile)
-    assert summary.considered == 3 and t.id not in p.calls and z.id not in p.calls
-    assert svc(factory, p).run(profile).considered == 0   # all three now have text
+    assert summary.considered == 4 and t.id not in p.calls and z.id in p.calls        # the deposit the digest leaves out is fetched too
+    assert p.calls[-1] == z.id                                                        # ... after the papers the digest carries
+    assert svc(factory, p).run(profile).considered == 0   # all four now have text
 
 
 def test_per_provider_quota(factory, seeded):

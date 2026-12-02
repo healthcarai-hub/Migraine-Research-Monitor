@@ -49,10 +49,10 @@
 <tr><td style="background:{{ deep }};padding:20px 24px;font-family:{{ font }};color:#ffffff;">
 <div style="font-size:11px;line-height:16px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;color:#ffffff;opacity:.8;">At a glance</div>
 <div style="font-size:21px;line-height:28px;font-weight:700;padding-top:2px;color:#ffffff;">Edition Coverage Summary</div>
-<div style="font-size:13px;line-height:20px;padding-top:2px;color:#ffffff;opacity:.88;">The sources, journals and researchers from which the publications in this edition were drawn.</div>
+<div style="font-size:13px;line-height:20px;padding-top:2px;color:#ffffff;opacity:.88;">{{ g.subtitle }}</div>
 </td></tr>
 <tr><td style="padding:0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-bottom:1px solid {{ rule }};"><tr>
-{% for big, label in [(g.total, "Publications in this edition"), (g.full_text, "With full text available"), (g.followed, "From monitored journals or researchers"), (g.sources | length, "Retrieval sources contributing")] %}
+{% for big, label, _ in g.tiles %}
 <td align="center" valign="top" style="padding:16px 8px;font-family:{{ font }};{% if not loop.last %}border-right:1px solid {{ rule }};{% endif %}"><div style="font-size:30px;line-height:34px;font-weight:700;color:{{ deep }};">{{ big }}</div><div style="font-size:11.5px;line-height:16px;color:{{ muted }};padding-top:3px;">{{ label }}</div></td>
 {% endfor %}
 </tr></table></td></tr>
@@ -88,7 +88,7 @@
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:{{ zebra }};border:1px solid {{ rule }};border-left:4px solid {{ accent }};border-radius:6px;"><tr>
 <td style="padding:16px 18px;font-family:{{ font }};">
 <div style="font-size:15px;line-height:22px;font-weight:700;color:{{ deep }};">{{ cfg.app_link.title }}</div>
-<div style="font-size:13.5px;line-height:21px;color:{{ muted }};padding-top:3px;">{{ cfg.app_link.text }}</div>
+<div style="font-size:13.5px;line-height:21px;color:{{ muted }};padding-top:3px;">{{ app_text }}</div>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-top:12px;"><tr><td style="background:{{ deep }};border-radius:6px;"><a href="{{ cfg.app_link.url }}" style="display:inline-block;padding:10px 20px;font-family:{{ font }};font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;">{{ cfg.app_link.button }} &rarr;</a></td></tr></table>
 {% if cfg.app_link.note %}<div style="font-size:12px;line-height:18px;color:#6c7d91;padding-top:8px;">{{ cfg.app_link.note }}</div>{% endif %}
 </td></tr></table></td></tr>

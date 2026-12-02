@@ -84,6 +84,7 @@ class PrintEditionService:
         signature = cfg.signature.name if cfg.signature else "Research team"
         return {
             "title": title, "label": pe.label, "running_header": pe.running_header or title, "credit": pe.credit if pe.credit is not None else cfg.footer,
+            "monitored_kinds": [k for k, on in (("journal", profile.monitor_journals), ("researcher", profile.monitor_researchers)) if on],
             "recipient": pe.recipient or profile.name, "signature": signature, "max_chips": pe.max_chips,
             "date_long": f"{end_date.strftime('%A')}, {format_long_date(end_date)}", "date_short": format_long_date(end_date),
             "range": format_range(window_start.date(), window_end.date()),

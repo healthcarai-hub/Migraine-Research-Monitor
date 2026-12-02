@@ -39,7 +39,7 @@ def env(tmp_path, curt):
             base.update(kw)
             p = repo.merge_record(rec(**base), NOW - timedelta(days=days_ago)).paper
             p.first_seen_at = NOW - timedelta(days=days_ago)
-            repo.upsert_match(profile.id, p.id, gate_status="passed", language_status="ok", track="A", watched=watched, entities=list(entities), subjects=[])
+            repo.upsert_match(profile.id, p.id, first_matched_at=NOW - timedelta(days=days_ago), gate_status="passed", language_status="ok", track="A", watched=watched, entities=list(entities), subjects=[])
             s.flush()
             if text:
                 s.add(m.PaperFulltext(paper_id=p.id, status="full_text", format="jats_xml", provider="europepmc_fulltext", tier="free", rights="open", print_allowed=True, words=900, text="body"))
@@ -312,7 +312,7 @@ def test_the_data_routes_still_cannot_write(env):
 def test_the_web_page_is_served_without_a_token_and_holds_no_data(env):
     c = env[0]()
     r = c.get("/app")
-    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html") and "Curt migraine research" in r.text
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html") and "Research monitoring" in r.text and "Curt" not in r.text
     assert "Cephalalgia" not in r.text and "10.1/p" not in r.text                        # nothing from the database is in the page itself
     assert c.get("/", follow_redirects=False).headers["location"] == "/app"
     assert c.get("/v1/papers").status_code == 401                                         # the data still needs the token

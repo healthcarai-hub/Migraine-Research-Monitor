@@ -289,4 +289,5 @@ def test_errata_and_letters_stay_out_of_the_digest_and_the_full_text_queue(facto
         assert (err.content_type, let.content_type, res.content_type) == ("erratum", "letter", "journal_article")
         ex = profile.digest.exclude_content_types
         assert [p.id for p, _ in repo.digest_candidates(profile.id, exclude_types=ex)] == [res.id]
-        assert [p.id for p in repo.fulltext_candidates(profile.id, exclude_types=ex)] == [res.id]
+        assert [p.id for p in repo.fulltext_candidates(profile.id, digest_excluded=ex)][0] == res.id          # digest papers first, the rest after
+        assert len(repo.fulltext_candidates(profile.id, digest_excluded=ex)) == 3 and [p.id for p in repo.fulltext_candidates(profile.id, digest_excluded=ex, limit=1)] == [res.id]

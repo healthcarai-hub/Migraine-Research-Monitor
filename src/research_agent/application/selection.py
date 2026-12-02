@@ -28,7 +28,7 @@ class SelectionService:
             "subjects": {s.code: {"name": s.name, "track": s.track} for s in selected_subjects(self.profile, self.field)},
             "journals": {j.key: {"name": j.name, "track": j.track, "tier": j.tier} for j in self.profile.journals},
             "researchers": {r.key: {"name": r.name, "track": r.track} for r in self.profile.researchers},
-            "sources": {k: {"name": v} for k, v in SOURCES.items()},
+            "sources": {k: {"name": SOURCES[k]} for k in self.profile.sources},
         }
 
     # ------------------------------------------------------------------ read

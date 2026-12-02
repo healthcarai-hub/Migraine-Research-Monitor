@@ -54,9 +54,36 @@ def glance(items, cfg, active_sources: list[str]) -> dict:
             "sources": [(n, SOURCE_COVERAGE.get(n, ""), c) for n, c in sources], "journals": [(n, t.title(), c) for n, t, c in journals], "tiers": tiers, "researchers": researchers}
 
 
-def _list_words(names: list[str]) -> str:
+def _list_words(names: list[str], last: str = "and") -> str:
     """['A', 'B', 'C'] -> 'A, B and C'."""
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" {last} " + names[-1]
+
+
+def monitored_kinds(profile) -> list[str]:
+    """Which of 'journals' and 'researchers' this profile monitors; the newsletter names no other."""
+    return [kind for kind, on in (("journals", profile.monitor_journals), ("researchers", profile.monitor_researchers)) if on]
+
+
+def app_link_text(cfg, kinds: list[str]) -> str:
+    if cfg.app_link and cfg.app_link.text:
+        return cfg.app_link.text
+    filters = _list_words(["source", *[k.rstrip("s") for k in kinds], "topic"], "or")
+    return f"Search every paper we have collected, filter by {filters}, and read the full text we hold."
+
+
+def glance_header(panel: dict, profile, cfg) -> dict:
+    """The At a glance panel's headline numbers and its two sentences. A profile without a PDF shows no full-text count; one that monitors
+    neither journals nor researchers shows no monitored count."""
+    kinds = monitored_kinds(profile)
+    tiles = [(panel["total"], "Publications in this edition", f"publication{'' if panel['total'] == 1 else 's'} in this edition")]
+    if cfg.print_edition.enabled:
+        tiles.append((panel["full_text"], "With full text available", "with full text available"))
+    if kinds:
+        words = _list_words(kinds, "or")
+        tiles.append((panel["followed"], f"From monitored {words}", f"from monitored {words}"))
+    n = len(panel["sources"])
+    tiles.append((n, "Retrieval sources contributing", f"retrieval source{'' if n == 1 else 's'} contributing"))
+    return {"tiles": tiles, "subtitle": f"The {_list_words(['sources', *kinds])} from which the publications in this edition were drawn."}
 
 
 class JinjaNewsletterRenderer:
@@ -70,7 +97,11 @@ class JinjaNewsletterRenderer:
         day = lambda d: format_pub(d.date().isoformat() if hasattr(d, "date") else d.isoformat())
         items = [it for sec in sections for _, grp in sec.groups for it in grp]
         stats = {"full_text": sum("Full text available" in it.badges for it in items), "followed": sum(bool(it.watched) for it in items)}
-        ctx = {"glance": glance(items, cfg, sources or list(SOURCES.values())), "tone": lambda label: badge_tone(label, cfg.accent_color), "stats": stats, "subject": subject, "cfg": cfg, "sections": sections, "total": sum(counts.values()), "week_end_text": format_pub(week_end.isoformat()), "date_long": format_long_date(week_end),
+        panel = glance(items, cfg, sources or list(SOURCES.values()))
+        panel.update(glance_header(panel, profile, cfg))
+        if not cfg.print_edition.enabled:
+            stats["full_text"] = 0                      # no full-text counts anywhere without a PDF (the preview line reads this)
+        ctx = {"app_text": app_link_text(cfg, monitored_kinds(profile)), "glance": panel, "tone": lambda label: badge_tone(label, cfg.accent_color), "stats": stats, "subject": subject, "cfg": cfg, "sections": sections, "total": sum(counts.values()), "week_end_text": format_pub(week_end.isoformat()), "date_long": format_long_date(week_end),
                "window_text": f"{day(window_start)} to {day(window_end)}", "ai_summaries": ai_summaries, "held_back": held_back, "sources_text": _list_words(sources or list(SOURCES.values())), "built_text": built_at.strftime("%-d %b %Y %H:%M UTC")}
         html = self.env.get_template("newsletter.html.j2").render(**ctx)
         text = re.sub(r"\n{3,}", "\n\n", self.env.get_template("newsletter.txt.j2").render(**ctx)).strip() + "\n"

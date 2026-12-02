@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..domain.capabilities import Rights, Tier
+from ..domain.capabilities import Tier
 from ..domain.fulltext import ERROR, NOT_AVAILABLE, NOT_PERMITTED, OK, FullTextPolicy, FullTextResult
 from ..domain.field_config import FieldConfig, ProfileConfig, selected_subjects
 from ..domain.fulltext import extract_abstract, text_matches_paper
@@ -46,7 +46,7 @@ class FullTextSummary:
 
 def policy_for(profile: ProfileConfig) -> FullTextPolicy:
     c = profile.fulltext
-    return FullTextPolicy(c.print_text_regardless_of_licence, tuple(c.print_licences), c.allow_entitled_in_print, c.store_entitled_text)
+    return FullTextPolicy(c.print_text_regardless_of_licence, tuple(c.print_licences), c.allow_entitled_in_print)
 
 
 class FullTextService:
@@ -58,7 +58,7 @@ class FullTextService:
         """Dry run, no network: which providers would be tried for each candidate paper, in order."""
         with session_scope(self.factory) as s:
             repo = Repository(s)
-            papers = repo.fulltext_candidates(profile.id, exclude_types=profile.digest.exclude_content_types, limit=limit)
+            papers = repo.fulltext_candidates(profile.id, digest_excluded=profile.digest.exclude_content_types, limit=limit)
             return [(p.title[:70], [pr.name for pr in self.providers if pr.supports(repo.request_for(p))]) for p in papers]
 
     def run(self, profile: ProfileConfig, *, limit: int = 50, max_per_provider: dict[str, int] | None = None, refresh: bool = True,
@@ -74,7 +74,7 @@ class FullTextService:
             if refresh:
                 self._refresh(repo, profile, retry, summary)
                 s.commit()
-            papers = repo.fulltext_candidates(profile.id, exclude_types=profile.digest.exclude_content_types, limit=limit)
+            papers = repo.fulltext_candidates(profile.id, digest_excluded=profile.digest.exclude_content_types, limit=limit)
             recovered: list[m.Paper] = []
             for paper in papers:
                 summary.considered += 1
@@ -96,7 +96,7 @@ class FullTextService:
         """Papers that had no PMC ID when first stored may have one now (PMC lags publication by weeks; embargoes lift). Look them up again,
         at most once per retry window and only while the paper is recent enough to still change, and let the providers have another go."""
         entered = (self.now() - timedelta(days=profile.fulltext.recheck_days)).date()
-        papers = repo.refresh_candidates(profile.id, exclude_types=profile.digest.exclude_content_types, not_refreshed_since=self.now() - retry, entered_since=entered)
+        papers = repo.refresh_candidates(profile.id, not_refreshed_since=self.now() - retry, entered_since=entered)
         if not papers:
             return
         for name in ("europepmc", "openalex"):   # Europe PMC supplies the PMC ID; OpenAlex supplies free-copy links
@@ -145,9 +145,6 @@ class FullTextService:
             repo.add_attempt(paper.id, prov.name, res.outcome, res.detail, self.now())
             if res.outcome != OK:
                 continue
-            if res.rights == Rights.ENTITLED and not policy.store_entitled_text:
-                repo.add_attempt(paper.id, prov.name, NOT_PERMITTED, "policy: entitled text is not stored", self.now())
-                continue
             allowed = policy.print_allowed(res)
             repo.save_fulltext(paper.id, status="full_text", format=res.format, provider=prov.name, tier=prov.tier.value, rights=res.rights.value,
                                licence=res.licence_url, licence_key=res.licence, print_allowed=allowed, words=res.words, source_url=res.source_url,
@@ -182,7 +179,7 @@ class FullTextService:
         """A paper that just gained an abstract can now be judged: relevance gate, language, subjects and track are recomputed."""
         pmatch = ProfileMatcher(profile, field_cfg, FieldMatcher(field_cfg, selected_subjects(profile, field_cfg)))
         for paper in papers:
-            repo.upsert_match(profile.id, paper.id, **pmatch.evaluate(paper, repo.hit_meta(paper.id)))
+            repo.upsert_match(profile.id, paper.id, **pmatch.evaluate(paper, repo.hit_meta(profile.id, paper.id)))
 
     def recover_abstracts(self, profile: ProfileConfig, field_cfg: FieldConfig) -> int:
         """No network: for papers with no abstract whose PDF or plain text is already stored, find the abstract in that text. Returns how many were recovered."""

@@ -1,0 +1,186 @@
+# Field definition: everything L-theanine-specific lives here, not in code. Loaded into the database by `research-agent seed`.
+# Owner decisions 2026-11-26: the required word is theanine, with L-theanine, L theanine and Ltheanine as synonyms; six subjects, all track A.
+# The subject terms are a first draft, not yet reviewed by the owner. Subjects only sort papers that passed the gate; they are never searched on their own.
+id: l-theanine
+name: L-theanine
+language: en
+gate:
+  terms:
+  - text: theanine          # also matches L-theanine and L theanine, with any kind of hyphen
+    match: exact
+    plain: theanine
+  - text: ltheanine
+    match: exact
+    plain: ltheanine
+  - text: suntheanine          # a branded L-theanine; the word runs on, so "theanine" alone does not match it
+    match: exact
+    plain: suntheanine
+  - text: glutamylethylamide   # chemical name; also matches gamma-glutamylethylamide and its Greek-letter spelling
+    match: exact
+    plain: glutamylethylamide
+  - text: ethylglutamine       # chemical name (N-ethylglutamine)
+    match: exact
+    plain: ethylglutamine
+tracks:
+  A: Direct L-theanine research
+bridge:
+  approved: false
+  terms: []
+subjects:
+- code: '1'
+  name: Cognition, Focus, and Performance
+  track: A
+  terms:
+  - cognition
+  - cognitive
+  - focus
+  - performance
+  - memory
+  - learning and memory
+  - sustained attention
+  - selective attention
+  - attentional
+  - concentration task
+  - executive function
+  - reaction time
+  - vigilance
+  - alertness
+  - alpha wave
+  - alpha power
+  - EEG
+  ignore_phrases:                      # the same word meaning something else
+    focus:
+    - focuses on
+    - we focus on
+    - we will focus on
+    - this review will focus on
+    - focus of this
+    - focus of the present
+    - focus of the study
+    - with a focus on
+    - with focus on
+    - particular focus
+    - special focus
+    performance:
+    - high-performance liquid
+    - high-performance thin
+    - ultra-performance liquid
+    - ultra-high performance
+    - analytical performance
+- code: '2'
+  name: Cardiovascular & Metabolic Findings
+  track: A
+  terms:
+  - cardiovascular
+  - blood pressure
+  - hypertension
+  - hypertensive
+  - heart rate
+  - heart rate variability
+  - vascular
+  - endothelial
+  - cholesterol
+  - lipid
+  - triglyceride
+  - glucose
+  - insulin
+  - obesity
+  - body weight
+  - metabolic syndrome
+  - diabetes
+  - diabetic
+- code: '3'
+  name: Stress, Mood, and Cortisol
+  track: A
+  terms:
+  - stress
+  - stressful
+  - cortisol
+  - anxiety
+  - anxiolytic
+  - depression
+  - depressive
+  - antidepressant
+  - mood
+  - HPA axis
+  ignore_phrases:
+    stress:
+    - oxidative stress
+    - nitrosative stress
+    - drought stress
+    - salt stress
+    - saline stress
+    - salinity stress
+    - cold stress
+    - heat stress
+    - abiotic stress
+    - biotic stress
+    - osmotic stress
+    - water stress
+    - temperature stress
+    - environmental stress
+    - endoplasmic reticulum stress
+    - ER stress
+- code: '4'
+  name: Mechanism of Action
+  track: A
+  terms:
+  - mechanism of action
+  - neurotransmitter
+  - glutamate
+  - NMDA
+  - AMPA
+  - GABA
+  - dopamine
+  - serotonin
+  - norepinephrine
+  - BDNF
+  - glutamine transporter
+  - blood-brain barrier
+  - neuroprotective
+  - neuroprotection
+  - antioxidant
+  - oxidative stress
+  - anti-inflammatory
+  - signaling pathway
+  - signalling pathway
+- code: '5'
+  name: Sleep & Relaxation
+  track: A
+  terms:
+  - sleep
+  - sleep quality
+  - sleep latency
+  - insomnia
+  - actigraphy
+  - polysomnography
+  - relaxation
+  - relaxing
+  - relaxed
+  - calming
+  - sedative
+- code: '6'
+  name: Formulation, Source, and Quality
+  track: A
+  terms:
+  - Camellia sinensis
+  - green tea
+  - tea leaves
+  - matcha
+  - biosynthesis
+  - fermentation
+  - enzymatic synthesis
+  - extraction
+  - purification
+  - formulation
+  - encapsulation
+  - nanoparticle
+  - bioavailability
+  - pharmacokinetic
+  - stability
+  - purity
+  - quantification
+  - HPLC
+  - adulteration
+  - authentication
+  - dietary supplement

@@ -145,7 +145,7 @@ def add(factory, profile, n, *, days_ago=1, subjects=(), entities=(), sources=("
         base.update(kw)
         p = repo.merge_record(rec(**base), seen).paper
         p.first_seen_at = seen
-        repo.upsert_match(profile.id, p.id, gate_status="passed", language_status="ok", track="A", watched=bool(entities), subjects=[S(c) for c in subjects], entities=list(entities))
+        repo.upsert_match(profile.id, p.id, first_matched_at=seen, gate_status="passed", language_status="ok", track="A", watched=bool(entities), subjects=[S(c) for c in subjects], entities=list(entities))
         run = s.scalar(select(m.Run)) or repo.start_run(profile.id, WEEK_END, WEEK_END, "test")
         s.flush()
         for src in sources:

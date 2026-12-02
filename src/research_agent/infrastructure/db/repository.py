@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from ...domain import content_type as ct
@@ -252,10 +252,13 @@ class Repository:
     def hits_for(self, paper_id: int) -> list[m.PaperHit]:
         return list(self.s.scalars(select(m.PaperHit).where(m.PaperHit.paper_id == paper_id)))
 
-    def hit_meta(self, paper_id: int) -> list[tuple[m.PaperHit, dict]]:
-        rows = self.s.execute(select(m.PaperHit, m.SearchSpecRow.meta).join(m.SearchSpecRow, m.SearchSpecRow.id == m.PaperHit.spec_id, isouter=True)
-                              .where(m.PaperHit.paper_id == paper_id)).all()
-        return [(h, meta or {}) for h, meta in rows]
+    @staticmethod
+    def _own_runs(profile_id: str):
+        """Hits are per profile: what another profile's searches matched (its journals, researchers, gate words) must not count for this one."""
+        return select(m.Run.id).where(m.Run.profile_id == profile_id)
+
+    def hit_meta(self, profile_id: str, paper_id: int) -> list[tuple[m.PaperHit, dict]]:
+        return self.hit_meta_many(profile_id, [paper_id]).get(paper_id, [])
 
     # ------------------------------------------------------------ matches, checks
     def upsert_match(self, profile_id: str, paper_id: int, **vals) -> tuple[m.ProfileMatch, bool]:
@@ -281,11 +284,11 @@ class Repository:
         return {mt.paper_id: mt for chunk in self._chunks(paper_ids)
                 for mt in self.s.scalars(select(m.ProfileMatch).where(m.ProfileMatch.profile_id == profile_id, m.ProfileMatch.paper_id.in_(chunk)))}
 
-    def hit_meta_many(self, paper_ids: list[int]) -> dict[int, list[tuple[m.PaperHit, dict]]]:
+    def hit_meta_many(self, profile_id: str, paper_ids: list[int]) -> dict[int, list[tuple[m.PaperHit, dict]]]:
         out: dict[int, list[tuple[m.PaperHit, dict]]] = {}
         for chunk in self._chunks(paper_ids):
             rows = self.s.execute(select(m.PaperHit, m.SearchSpecRow.meta).join(m.SearchSpecRow, m.SearchSpecRow.id == m.PaperHit.spec_id, isouter=True)
-                                  .where(m.PaperHit.paper_id.in_(chunk))).all()
+                                  .where(m.PaperHit.paper_id.in_(chunk), m.PaperHit.run_id.in_(self._own_runs(profile_id)))).all()
             for h, meta in rows:
                 out.setdefault(h.paper_id, []).append((h, meta or {}))
         return out
@@ -337,7 +340,7 @@ class Repository:
         if exclude_types:
             q = q.where(m.Paper.content_type.notin_(exclude_types))
         if since is not None:
-            q = q.where(m.Paper.first_seen_at >= since)
+            q = q.where(m.ProfileMatch.first_matched_at >= since)
         q = q.order_by(m.Paper.first_entry_date.desc(), m.Paper.id.desc())
         if limit:
             q = q.limit(limit)
@@ -354,15 +357,15 @@ class Repository:
         return n
 
     # ------------------------------------------------------------ full text
-    def fulltext_candidates(self, profile_id: str, *, exclude_types: list[str], limit: int | None = None) -> list[m.Paper]:
-        """Gate-passed papers that still have no full text, newest first (trials have none to fetch)."""
+    def fulltext_candidates(self, profile_id: str, *, digest_excluded: list[str], limit: int | None = None) -> list[m.Paper]:
+        """Gate-passed papers that still have no full text (trials have none to fetch). Every content type is fetched; those the digest carries come
+        first, so a per-run limit is never used up by the others. Newest first within each."""
         have = select(m.PaperFulltext.paper_id).where(m.PaperFulltext.status == "full_text")
         q = (select(m.Paper).join(m.ProfileMatch, m.ProfileMatch.paper_id == m.Paper.id)
              .where(m.ProfileMatch.profile_id == profile_id, m.ProfileMatch.gate_status.in_(["passed", "unknown"]), m.ProfileMatch.language_status.in_(["ok", "unknown"]),
                     m.Paper.kind != "trial", m.Paper.id.notin_(have)))   # 'unknown' = no abstract to judge relevance by: the text may supply one
-        if exclude_types:
-            q = q.where(m.Paper.content_type.notin_(exclude_types))
-        q = q.order_by(m.Paper.first_entry_date.desc(), m.Paper.id.desc())
+        extra = case((m.Paper.content_type.in_(digest_excluded or ["__none__"]), 1), else_=0)
+        q = q.order_by(extra, m.Paper.first_entry_date.desc(), m.Paper.id.desc())
         return list(self.s.scalars(q.limit(limit) if limit else q))
 
     def latest_attempts(self, paper_id: int) -> dict[str, m.FulltextAttempt]:
@@ -405,7 +408,7 @@ class Repository:
         self.merge_record(rec, now, known=found)
         return True
 
-    def refresh_candidates(self, profile_id: str, *, exclude_types: list[str], not_refreshed_since: datetime, entered_since: date) -> list[m.Paper]:
+    def refresh_candidates(self, profile_id: str, *, not_refreshed_since: datetime, entered_since: date) -> list[m.Paper]:
         """Gate-passed papers with no full text and no PMC ID that were last re-looked-up before `not_refreshed_since` and are recent enough to still change."""
         have = select(m.PaperFulltext.paper_id).where(m.PaperFulltext.status == "full_text")
         fresh = select(m.PaperFulltext.paper_id).where(m.PaperFulltext.refreshed_at >= not_refreshed_since)
@@ -413,8 +416,6 @@ class Repository:
              .where(m.ProfileMatch.profile_id == profile_id, m.ProfileMatch.gate_status == "passed", m.ProfileMatch.language_status.in_(["ok", "unknown"]),
                     m.Paper.kind != "trial", m.Paper.doi.isnot(None), m.Paper.pmcid.is_(None), m.Paper.first_entry_date >= entered_since,
                     m.Paper.id.notin_(have), m.Paper.id.notin_(fresh)))
-        if exclude_types:
-            q = q.where(m.Paper.content_type.notin_(exclude_types))
         return list(self.s.scalars(q.order_by(m.Paper.first_entry_date.desc())))
 
     def pmc_lag_report(self, profile_id: str, *, exclude_types: list[str], now: datetime) -> dict:
@@ -458,10 +459,11 @@ class Repository:
 
     def newsletter_candidates(self, profile_id: str, *, start: datetime, end: datetime, exclude_types: list[str],
                               ignore_issue_id: int | None = None) -> list[tuple[m.Paper, m.ProfileMatch]]:
-        """Relevant papers first stored in (start, end] that no earlier edition carried. Retracted papers and retraction notices are handled separately."""
+        """Relevant papers this profile first matched in (start, end] that no earlier edition carried. The match date, not the date the paper was first stored:
+        a paper another profile stored earlier is still new to this one. Retracted papers and retraction notices are handled separately."""
         q = (select(m.Paper, m.ProfileMatch).join(m.ProfileMatch, m.ProfileMatch.paper_id == m.Paper.id)
              .where(m.ProfileMatch.profile_id == profile_id, m.ProfileMatch.gate_status == "passed", m.ProfileMatch.language_status.in_(["ok", "unknown"]),
-                    m.Paper.first_seen_at > start, m.Paper.first_seen_at <= end, m.Paper.is_retracted.is_(False), m.Paper.is_retraction_notice.is_(False),
+                    m.ProfileMatch.first_matched_at > start, m.ProfileMatch.first_matched_at <= end, m.Paper.is_retracted.is_(False), m.Paper.is_retraction_notice.is_(False),
                     m.Paper.id.notin_(self._sent(profile_id, "digest", ignore_issue_id))))
         if exclude_types:
             q = q.where(m.Paper.content_type.notin_(exclude_types))
@@ -483,7 +485,7 @@ class Repository:
         out = []
         for p, mt in self.s.execute(base.order_by(m.Paper.id)):
             earlier = sent_in.get(p.id)
-            first = p.first_seen_at if p.first_seen_at.tzinfo else p.first_seen_at.replace(tzinfo=timezone.utc)
+            first = mt.first_matched_at if mt.first_matched_at.tzinfo else mt.first_matched_at.replace(tzinfo=timezone.utc)
             if earlier or start < first <= end:
                 out.append((p, mt, earlier))
         return out
@@ -512,11 +514,12 @@ class Repository:
             self.s.delete(r)
         return len(rows)
 
-    def sources_for(self, paper_ids: list[int]) -> dict[int, set[str]]:
-        """Which discovery sources found each paper (from the hits we recorded)."""
+    def sources_for(self, profile_id: str, paper_ids: list[int]) -> dict[int, set[str]]:
+        """Which discovery sources found each paper for this profile (from the hits we recorded)."""
         out: dict[int, set[str]] = {}
         for i in range(0, len(paper_ids), 500):
-            for pid, source in self.s.execute(select(m.PaperHit.paper_id, m.PaperHit.source).where(m.PaperHit.paper_id.in_(paper_ids[i:i + 500])).distinct()):
+            for pid, source in self.s.execute(select(m.PaperHit.paper_id, m.PaperHit.source)
+                                              .where(m.PaperHit.paper_id.in_(paper_ids[i:i + 500]), m.PaperHit.run_id.in_(self._own_runs(profile_id))).distinct()):
                 out.setdefault(pid, set()).add(source)
         return out
 
@@ -535,16 +538,6 @@ class Repository:
         ids = (select(m.IssueItem.paper_id).join(m.Issue, m.Issue.id == m.IssueItem.issue_id)
                .where(m.IssueItem.profile_id == profile_id, m.IssueItem.role == "digest", m.Issue.created_at >= since))
         return list(self.s.scalars(select(m.Paper).where(m.Paper.id.in_(ids), m.Paper.is_retracted.is_(False), m.Paper.doi.isnot(None))))
-
-    def reapply_print_policy(self, allowed) -> int:
-        """Recompute `print_allowed` for every stored full text with `allowed(licence_key, rights) -> bool` (after the policy changes). Returns rows changed."""
-        n = 0
-        for row in self.s.scalars(select(m.PaperFulltext).where(m.PaperFulltext.status == "full_text")):
-            new = bool(allowed(row.licence_key, row.rights))
-            if row.print_allowed != new:
-                row.print_allowed = new
-                n += 1
-        return n
 
     def papers_missing_abstract_with_text(self, profile_id: str) -> list[tuple[m.Paper, m.PaperFulltext]]:
         """Gate-passed or undecided papers that still have no abstract but whose PDF, plain or XML-derived text we hold (candidates for abstract recovery without a new download)."""

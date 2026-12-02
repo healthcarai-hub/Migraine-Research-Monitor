@@ -64,7 +64,7 @@ def add(factory, profile, n, *, days_ago=1, now=NOW, gate="passed", lang="ok", t
         base.update(kw)
         p = repo.merge_record(rec(**base), seen).paper
         p.first_seen_at = seen
-        repo.upsert_match(profile.id, p.id, gate_status=gate, language_status=lang, track=track, exploratory=exploratory,
+        repo.upsert_match(profile.id, p.id, first_matched_at=seen, gate_status=gate, language_status=lang, track=track, exploratory=exploratory,
                           subjects=[{"code": c, "name": nme, "track": t, "terms": [], "specific": True} for c, nme, t in subjects], entities=list(entities))
         run = s.scalar(select(m.Run)) or repo.start_run(profile.id, WEEK_END, WEEK_END, "test")
         s.flush()
@@ -573,9 +573,9 @@ def test_stale_papers_cost_no_model_calls(factory, seeded):
 
 
 # ---------------------------------------------------------------- printable full text ranks higher (owner, 2026-10-31); weights are settings
-def add_fulltext(factory, pid, *, rights="entitled", licence_key=None, printable=True):
+def add_fulltext(factory, pid, *, rights="entitled", licence_key=None):
     with session_scope(factory) as s:
-        s.add(m.PaperFulltext(paper_id=pid, status="full_text", provider="p", rights=rights, licence_key=licence_key, print_allowed=printable, words=5000, text="x " * 5000))
+        s.add(m.PaperFulltext(paper_id=pid, status="full_text", provider="p", rights=rights, licence_key=licence_key, words=5000, text="x " * 5000))
 
 
 def test_papers_with_printable_full_text_rank_higher_whatever_the_licence(factory, seeded):
@@ -593,8 +593,9 @@ def test_papers_with_printable_full_text_rank_higher_whatever_the_licence(factor
 def test_text_the_policy_does_not_allow_in_print_earns_no_bonus(factory, seeded):
     profile, field = seeded
     blocked, plain = add(factory, profile, 1), add(factory, profile, 2)
-    add_fulltext(factory, blocked, printable=False)
-    svc(factory).build(profile, field, WEEK_END)
+    add_fulltext(factory, blocked, rights="entitled")
+    cautious = profile.model_copy(update={"fulltext": profile.fulltext.model_copy(update={"print_text_regardless_of_licence": False})})
+    svc(factory).build(cautious, field, WEEK_END)
     with session_scope(factory) as s:
         snap = {i.paper_id: i.snapshot["score"] for i in s.scalars(select(m.IssueItem))}
     assert snap[blocked] == snap[plain]
@@ -845,7 +846,8 @@ def test_the_glance_panel_lists_only_sources_journals_and_researchers_with_publi
     researcher = profile.researchers[0]
     pid = add(factory, profile, 1, days_ago=2, entities=WATCHED + [{"type": "researcher", "key": researcher.key, "track": "A", "via": "x", "confidence": "name_orcid"}])
     with session_scope(factory) as s:
-        s.add(m.PaperFulltext(paper_id=pid, status="full_text", rights="open", print_allowed=True, words=500, text="t"))
+        s.add(m.PaperFulltext(paper_id=pid, status="full_text", rights="open", words=500, text="t"))
+        s.get(m.Paper, pid).pmcid = "PMC7"
     add(factory, profile, 2, days_ago=2)
     r = svc(factory).build(profile, field, WEEK_END)
     with session_scope(factory) as s:

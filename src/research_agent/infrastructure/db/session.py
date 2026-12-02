@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -55,6 +55,22 @@ def make_engine(url: str, *, read_only: bool = False) -> Engine:
 
 def make_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(engine, expire_on_commit=False)
+
+
+PROFILE_KEY = "profile_id"
+
+
+def scoped_to(factory: sessionmaker[Session], profile_id: str) -> sessionmaker[Session]:
+    """The same database, with every transaction telling Postgres which profile it is for. The API roles' row level security shows only that
+    profile's rows (see roles.py); a transaction that names none sees none. The jobs connect as the owner, which row level security does not limit."""
+    return sessionmaker(factory.kw["bind"], expire_on_commit=False, info={PROFILE_KEY: profile_id})
+
+
+@event.listens_for(Session, "after_begin")
+def _name_the_profile(session, transaction, connection):
+    profile_id = session.info.get(PROFILE_KEY)
+    if profile_id and connection.dialect.name == "postgresql":
+        connection.execute(text("SELECT set_config('app.profile_id', :p, true)"), {"p": profile_id})    # true: this transaction only, so a pooled connection keeps nothing
 
 
 @contextmanager

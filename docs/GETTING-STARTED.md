@@ -72,7 +72,7 @@ Secrets are read from `.env` (which is git-ignored) and scrubbed from errors and
 
 ## Watch another field or client
 
-Copy `config/profiles/curt.yaml` and `config/fields/migraine.yaml`, change the gate word, journals, researchers and topics, then run `seed --profile <id>` and `collect --profile <id>`. Nothing in `src/` mentions migraine.
+Copy a file in `config/profiles/` and, for a new field, one in `config/fields/`, then run `seed --profile <id>` and `collect --profile <id>`. The profile settings are listed in [REFERENCE.md](REFERENCE.md). Nothing in `src/` mentions migraine.
 
 ## Call the API
 

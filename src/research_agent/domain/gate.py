@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .field_config import FieldConfig, Subject, Track
+from .field_config import FieldConfig, RelevanceConfig, Subject, Track
 from .models import PaperRecord
 
 _BOUND_L = r"(?<![A-Za-z0-9])"
@@ -24,6 +24,15 @@ def term_regex(term: str, *, prefix: bool = False) -> re.Pattern[str]:
     return re.compile(_BOUND_L + body + tail, flags)
 
 
+_DASH_OR_SPACE = r"[\s\-\u2010-\u2015]+"
+
+
+def phrase_regex(phrase: str) -> re.Pattern[str]:
+    """A phrase to ignore. A space or any kind of hyphen between its words matches any other ("high-performance" and "high performance" are one)."""
+    words = [re.escape(w) for w in re.split(_DASH_OR_SPACE, phrase.strip()) if w]
+    return re.compile(_BOUND_L + _DASH_OR_SPACE.join(words) + r"(?:s|es)?", re.I)
+
+
 @dataclass
 class GateResult:
     status: str  # passed | failed | unknown
@@ -38,10 +47,23 @@ class FieldMatcher:
         self.cfg = cfg
         self.gate = [(t.text, term_regex(t.text, prefix=t.match == "prefix")) for t in cfg.gate.terms]
         self.bridge = [(t, term_regex(t)) for t in cfg.bridge.terms] if cfg.bridge.approved else []
-        self.subjects = [(s, [(t, term_regex(t)) for t in s.terms]) for s in (subjects if subjects is not None else cfg.subjects)]
+        self.subjects = [(s, [(t, term_regex(t), [phrase_regex(p) for p in s.ignore_phrases.get(t, [])]) for t in s.terms])
+                         for s in (subjects if subjects is not None else cfg.subjects)]
 
     def gate_matches(self, text: str) -> list[str]:
         return [name for name, rx in self.gate if rx.search(text)]
+
+    def relevant(self, rules: RelevanceConfig, title: str, abstract: str, kind: str = "article") -> bool:
+        """Whether the newsletter should carry a paper that passed the gate (see `RelevanceConfig`)."""
+        text = f"{title}\n{abstract}"
+        found = lambda pattern, where: re.search(pattern, where, re.I) is not None
+        if kind == "trial" or (rules.keep_when_all and all(found(p, text) for p in rules.keep_when_all)):
+            return True
+        if rules.min_mentions and not self.gate_matches(title) and sum(len(rx.findall(text)) for _, rx in self.gate) < rules.min_mentions:
+            return False
+        if rules.unless_title and found(rules.unless_title, title):
+            return True
+        return not any(all(found(p, title if rule.where == "title" else text) for p in rule.patterns) for rule in rules.off_topic)
 
     def evaluate_gate(self, rec: PaperRecord, *, source_gated: bool) -> GateResult:
         text = f"{rec.title}\n{rec.abstract}"
@@ -61,12 +83,18 @@ class FieldMatcher:
         text = f"{rec.title}\n{rec.abstract}"
         found = []
         for subject, patterns in self.subjects:
-            terms = [t for t, rx in patterns if rx.search(text)]
+            terms = [t for t, rx, ignored in patterns if rx.search(_without(text, ignored))]
             if terms:
                 generic = {g.casefold() for g in subject.generic_terms}
                 specific = [t for t in terms if t.casefold() not in generic]
                 found.append({"code": subject.code, "name": subject.name, "track": subject.track, "terms": terms, "specific": bool(specific)})
         return found
+
+
+def _without(text: str, ignored: list[re.Pattern[str]]) -> str:
+    for rx in ignored:
+        text = rx.sub(" | ", text)      # a separator, so the words either side cannot join into a new match
+    return text
 
 
 def decide_track(subject_hits: list[dict], entity_tracks: list[str]) -> Track:

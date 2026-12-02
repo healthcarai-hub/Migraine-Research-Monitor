@@ -167,7 +167,7 @@ class IngestPipeline:
     def _match_all(self, repo: Repository, pmatch: ProfileMatcher, profile_id: str, papers, summary: RunSummary) -> None:
         papers = list(papers)
         ids = [p.id for p in papers]
-        metas, existing = repo.hit_meta_many(ids), repo.matches_for(profile_id, ids)     # two queries for all papers, not two per paper
+        metas, existing = repo.hit_meta_many(profile_id, ids), repo.matches_for(profile_id, ids)     # two queries for all papers, not two per paper
         for paper in papers:
             vals = pmatch.evaluate(paper, metas.get(paper.id, []))
             row, created = repo.apply_match(existing.get(paper.id), profile_id, paper.id, **vals)

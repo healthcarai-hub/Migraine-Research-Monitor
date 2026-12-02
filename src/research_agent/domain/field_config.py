@@ -7,10 +7,11 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .content_type import ALL_TYPES, DEFAULT_DIGEST_EXCLUDED
 from .newsletter import DEFAULT_WEIGHTS, SECTION_KEYS
+from .selection import SOURCES
 
 Track = Literal["A", "B", "AB"]
 
@@ -40,6 +41,14 @@ class Subject(BaseModel):
     track: Track
     terms: list[str] = Field(min_length=1)
     generic_terms: list[str] = Field(default_factory=list)  # matches that say nothing about the track (the gate word itself)
+    ignore_phrases: dict[str, list[str]] = Field(default_factory=dict)  # per term: phrases where the word means something else ("oxidative stress" for "stress")
+
+    @model_validator(mode="after")
+    def _ignored_for_known_terms(self) -> "Subject":
+        unknown = sorted(set(self.ignore_phrases) - set(self.terms))
+        if unknown:
+            raise ValueError("subject %s: ignore_phrases names %s, which is not one of its terms" % (self.code, unknown))
+        return self
 
 
 class FieldConfig(BaseModel):
@@ -105,7 +114,6 @@ class FullTextConfig(BaseModel):
     print_text_regardless_of_licence: bool = True   # owner decision 2026-10-31 for Curt: licences do not limit printing. false = use the two settings below
     print_licences: list[str] = Field(default_factory=lambda: ["cc-by", "cc0"])   # only when the switch above is false
     allow_entitled_in_print: bool = False                                          # only when the switch above is false
-    store_entitled_text: bool = True
     retry_days: int = 7  # ask a provider again about a paper it could not supply after this many days
     recheck_days: int = 90  # keep re-checking for a PMC ID / free copy this long after a paper first entered the index (PMC lags and embargoes lift)
 
@@ -175,7 +183,7 @@ class AppLinkConfig(BaseModel):
     """A box under the At a glance panel that sends the reader to the web application. Leave `app_link` out of the profile for no box."""
     url: str
     title: str = "Explore this edition and the full database"
-    text: str = "Search every paper we have collected, filter by source, journal, researcher or topic, and read the full text we hold."
+    text: str | None = None      # None = a sentence that names only what the profile monitors (see rendering.app_link_text)
     button: str = "Open the web app"
     note: str = "Sign in with the access token we gave you."      # empty for no note; never put a token itself in the email
 
@@ -217,6 +225,46 @@ class PrintConfig(BaseModel):
         return v
 
 
+def _compiles(patterns: list[str]) -> list[str]:
+    for p in patterns:
+        try:
+            re.compile(p)
+        except re.error as exc:
+            raise ValueError(f"not a valid pattern: {p!r} ({exc})") from None
+    return patterns
+
+
+class OffTopicRule(BaseModel):
+    """A paper is off topic when every pattern (a case-insensitive regular expression) is found in the title, or in the title and abstract."""
+    model_config = ConfigDict(extra="forbid")
+    patterns: list[str] = Field(min_length=1)
+    where: Literal["title", "text"] = "text"
+
+    @field_validator("patterns")
+    @classmethod
+    def _valid(cls, v):
+        return _compiles(v)
+
+
+class RelevanceConfig(BaseModel):
+    """Which collected papers the newsletter carries. Newsletter only: every paper stays stored and searchable. Left out of a profile = all of them."""
+    model_config = ConfigDict(extra="forbid")
+    min_mentions: int | None = Field(default=None, ge=1)   # the field's word in the title, or at least this many times in title and abstract
+    off_topic: list[OffTopicRule] = Field(default_factory=list)
+    unless_title: str | None = None    # a title matching this is never off topic (it studies an effect, whatever else it mentions)
+    keep_when_all: list[str] = Field(default_factory=list)   # all found = kept whatever the rules above say (a study in people); registered trials always are
+
+    @field_validator("keep_when_all")
+    @classmethod
+    def _valid(cls, v):
+        return _compiles(v)
+
+    @field_validator("unless_title")
+    @classmethod
+    def _valid_one(cls, v):
+        return v if v is None else _compiles([v])[0]
+
+
 class NewsletterConfig(BaseModel):
     """Digital edition settings; `print_edition` holds the settings of the PDF made from the same edition."""
     title: str = "Research digest"
@@ -243,6 +291,7 @@ class NewsletterConfig(BaseModel):
     max_catchup_days: int = 14        # how far back a later edition looks: this week plus one more, so a paper held back once may return in the next edition and then drops out
     carryover_penalty: int = 3        # points taken off the ranking score of a paper first stored before the normal window (a carried-over paper), so only old papers with strong signals get in
     freshness: FreshnessConfig = FreshnessConfig()
+    relevance: RelevanceConfig | None = None   # a stricter test than the field's gate, for the newsletter only
     ranking: RankingConfig = RankingConfig()
     caps: CapsConfig = CapsConfig()
     recheck_retraction_weeks: int = 8  # re-check papers sent in the last N weeks for a retraction before building
@@ -276,16 +325,47 @@ class NewsletterConfig(BaseModel):
 
 
 class ProfileConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")      # a misspelt key must be an error, not a setting that silently does nothing
+
     id: str
     name: str
     field: str
     language: str = "en"
+    sources: list[str] = Field(default_factory=lambda: list(SOURCES))   # discovery sources this profile searches; left out = all of them
+    monitor_journals: bool          # required: whether this profile follows journals ...
+    monitor_researchers: bool       # ... and researchers. false: not searched, not scored, never mentioned
     subjects: list[str] | Literal["all"] = "all"
     digest: DigestConfig = DigestConfig()
     fulltext: FullTextConfig = FullTextConfig()
     newsletter: NewsletterConfig = NewsletterConfig()
     journals: list[JournalEntry] = Field(default_factory=list)
     researchers: list[ResearcherEntry] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unmonitored_lists_are_empty(cls, data):
+        """With monitoring off the list is dropped here, so nothing downstream (searches, scores, labels, filters) can use it."""
+        if not isinstance(data, dict):
+            return data
+        off = {key: [] for key, flag in (("journals", "monitor_journals"), ("researchers", "monitor_researchers")) if data.get(flag) is False}
+        return {**data, **off}
+
+    @field_validator("sources")
+    @classmethod
+    def _known_sources(cls, v):
+        if not v:
+            raise ValueError("sources: name at least one, or leave the key out for all of them")
+        bad = sorted(set(v) - set(SOURCES))
+        if bad:
+            raise ValueError("unknown sources %s (use %s)" % (bad, list(SOURCES)))
+        return [k for k in SOURCES if k in v]      # one order everywhere, no repeats
+
+    @model_validator(mode="after")
+    def _monitored_lists_are_filled(self) -> "ProfileConfig":
+        for flag, items in (("monitor_journals", self.journals), ("monitor_researchers", self.researchers)):
+            if getattr(self, flag) and not items:
+                raise ValueError(f"{flag} is true but the list is empty: fill it in or set it to false")
+        return self
 
     @field_validator("journals", "researchers")
     @classmethod

@@ -1,6 +1,8 @@
 """Composition root: builds the concrete pipeline from settings. The only place that knows every adapter."""
 from __future__ import annotations
 
+import re
+
 from sqlalchemy.orm import Session, sessionmaker
 
 from . import __version__
@@ -16,7 +18,7 @@ from .infrastructure.llm import ChatPrintWriter, ChatSummariser
 from .infrastructure.publishers import FileDraftPublisher, GmailDraftPublisher, build_gmail_service
 from .infrastructure.registry import Providers, build_providers
 from .infrastructure.rendering import JinjaNewsletterRenderer
-from .settings import Settings
+from .settings import Settings, split_token
 
 
 def user_agent(settings: Settings) -> str:
@@ -83,10 +85,15 @@ def build_publisher(settings: Settings, kind: str):
 
 
 def build_api(settings: Settings):
-    """The application API for the profile named in API_PROFILE. Data is served over a read-only engine. Only when an admin token exists is a second, writable
+    """The application API for every profile a token names (plus API_PROFILE). Data is served over a read-only engine. Only when an admin token exists is a second, writable
     engine made, and the app uses it for nothing except the newsletter switches."""
-    from .interfaces.api.app import create_app
+    from .interfaces.api.app import ApiNotConfigured, create_app
     profile, field = load_profile(settings.config_dir, settings.api_profile)
+    named = {split_token(t, settings.api_profile)[0] for t in (*settings.api_tokens, *settings.api_admin_tokens)} - {profile.id}
+    for pid in named:
+        if not (re.fullmatch(r"[A-Za-z0-9_-]+", pid) and (settings.config_dir / "profiles" / f"{pid}.yaml").is_file()):
+            raise ApiNotConfigured(f"a token names the profile '{pid}', but config/profiles has no such file")
+    others = [load_profile(settings.config_dir, pid) for pid in sorted(named)]
     factory = make_session_factory(make_engine(settings.api_database_url or settings.database_url, read_only=True))
     write = make_session_factory(make_engine(settings.api_admin_database_url or settings.database_url)) if settings.api_admin_tokens else None
-    return create_app(settings, factory, profile, field, write)
+    return create_app(settings, factory, profile, field, write, others)
