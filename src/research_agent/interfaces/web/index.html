@@ -18,7 +18,7 @@
 } }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
-.wrap { max-width:1080px; margin:0 auto; padding:0 24px; }
+.wrap { max-width:1240px; margin:0 auto; padding:0 24px; }
 .hidden { display:none !important; }
 a { color:var(--link); }
 button, input, select { font:inherit; color:var(--ink); }
@@ -181,6 +181,31 @@ details { margin-top:10px; } summary { cursor:pointer; color:var(--link); font-w
 .stage iframe { border:0; background:#fff; border-radius:8px; box-shadow:0 6px 24px rgba(11,37,69,.18); width:760px; max-width:100%; height:820px; }
 .stage.phone iframe { width:390px; }
 
+/* search page: the filters stay in a column at the side (scrolling on their own) and the results sit beside them */
+.searchgrid { display:grid; grid-template-columns:330px minmax(0,1fr); gap:20px; align-items:start; }
+.side { position:sticky; top:12px; max-height:calc(100vh - 24px); overflow-y:auto; margin-bottom:0; overscroll-behavior:contain; }
+.side .grps { padding:2px 18px 8px; }
+.side .grphead .find { order:3; width:100%; margin-left:0; margin-top:2px; }
+.side .chips.collapsed { max-height:244px; }      /* about six rows; "Show the other N" reveals the rest */
+.side .ctl { grid-template-columns:1fr; gap:12px; }
+.side .ctl .custom { grid-template-columns:1fr; }
+.mainarea { min-width:0; }
+.mainarea > .card { margin-bottom:0; }
+.mainarea .summary { margin-top:16px; }
+.sidetoggle { display:none; }
+@media (max-width: 960px) {
+  .searchgrid { grid-template-columns:1fr; }
+  .side { position:static; max-height:none; overflow:visible; margin-bottom:16px; }
+  .mainarea > .card { margin-bottom:0; }
+  /* on a narrow screen the filters would push the results far down the page: they open and close with a button */
+  .sidetoggle { display:flex; align-items:center; justify-content:space-between; width:100%; padding:14px 18px; border:0; background:none; font-weight:700; font-size:15px; text-align:left; }
+  .sidetoggle::after { content:"▾"; margin-left:10px; color:var(--muted); }
+  .side.open .sidetoggle::after { content:"▴"; }
+  .sidetoggle .sidehint { font-weight:400; font-size:12.5px; color:var(--muted); margin-right:auto; margin-left:8px; }
+  .side:not(.open) > :not(.sidetoggle) { display:none; }
+}
+@media (max-width: 560px) { .sidetoggle .sidehint { display:none; } }
+
 @media (max-width: 760px) {
   .wrap { padding:0 14px; }
   .searchrow { flex-direction:column; }
@@ -213,41 +238,50 @@ details { margin-top:10px; } summary { cursor:pointer; color:var(--link); font-w
 <main class="wrap">
   <div id="msg" role="status" aria-live="polite"></div>
   <section id="panel-search" role="tabpanel" aria-labelledby="tab-search">
-    <form id="searchform" class="card">
+    <form id="searchform" class="card searchbar">
       <div class="pad">
         <div class="searchrow">
           <label class="in" for="q"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="q" type="search" placeholder="Words in title or abstract" autocomplete="off"></label>
           <button class="btn primary" type="submit">Search</button>
         </div>
       </div>
-      <div class="grps" id="grps"></div>
-      <div class="pad ctl">
-        <div><label class="l" for="published">Published</label>
-          <select id="published">
-            <option value="7">Last 7 days</option><option value="15">Last 15 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>
-            <option value="all">All time</option><option value="custom">Custom range…</option>
-          </select></div>
-        <div><label class="l" for="fulltext">Full text</label>
-          <label class="check"><input id="fulltext" type="checkbox"><span class="box"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5l3 3 6-6.5"/></svg></span>Full text held<small>only these</small></label></div>
-        <div><label class="l" for="sort">Sort by</label>
-          <select id="sort"><option value="relevance">Relevance</option><option value="newest">Newest stored</option><option value="published">Publication date</option><option value="fulltext">Full text first</option></select></div>
-        <div><label class="l" for="direction">Order</label>
-          <select id="direction"><option value="desc">Descending</option><option value="asc">Ascending</option></select></div>
-        <div class="custom hidden" id="custom">
-          <div><label class="l" for="from">Published from</label><input id="from" type="date"></div>
-          <div><label class="l" for="to">Published to</label><input id="to" type="date"></div>
-        </div>
-        <p class="hint">Papers whose publication date is unknown only appear under All time.</p>
-      </div>
-      <div class="pad">
-        <div class="trayhead"><p class="sublabel">Filtering by · <span id="traycount">0</span></p><button type="button" id="clear" class="linkbtn">Clear all</button></div>
-        <div id="tray" class="tray" aria-label="Selected filters"></div>
-      </div>
     </form>
-    <div class="summary"><span id="count" class="count" role="status"></span>
-      <span class="legend"><span><i class="dot s"></i>Source</span><span><i class="dot j"></i>Journal</span><span id="legend-r"><i class="dot r"></i>Researcher</span><span><i class="dot t"></i>Topic</span></span></div>
-    <div id="results"></div>
-    <div class="pager hidden" id="pager"><button class="btn" type="button" id="prev">Previous</button><span id="page"></span><button class="btn" type="button" id="next">Next</button></div>
+    <div class="searchgrid">
+      <aside class="side card" id="side" aria-label="Filters">
+        <button type="button" class="sidetoggle" id="sidetoggle" aria-expanded="false" aria-controls="grps">Filters <span class="sidehint">(sources, journals, topics, dates, sort)</span></button>
+        <div class="grps" id="grps"></div>
+        <div class="pad ctl">
+          <div><label class="l" for="published">Published</label>
+            <select id="published">
+              <option value="7">Last 7 days</option><option value="15">Last 15 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>
+              <option value="all">All time</option><option value="custom">Custom range…</option>
+            </select></div>
+          <div><label class="l" for="fulltext">Full text</label>
+            <label class="check"><input id="fulltext" type="checkbox"><span class="box"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5l3 3 6-6.5"/></svg></span>Full text held<small>only these</small></label></div>
+          <div><label class="l" for="sort">Sort by</label>
+            <select id="sort"><option value="relevance">Relevance</option><option value="newest">Newest stored</option><option value="published">Publication date</option><option value="fulltext">Full text first</option></select></div>
+          <div><label class="l" for="direction">Order</label>
+            <select id="direction"><option value="desc">Descending</option><option value="asc">Ascending</option></select></div>
+          <div class="custom hidden" id="custom">
+            <div><label class="l" for="from">Published from</label><input id="from" type="date"></div>
+            <div><label class="l" for="to">Published to</label><input id="to" type="date"></div>
+          </div>
+          <p class="hint">Papers whose publication date is unknown only appear under All time.</p>
+        </div>
+      </aside>
+      <div class="mainarea">
+        <div class="card">
+          <div class="pad">
+            <div class="trayhead"><p class="sublabel">Filtering by · <span id="traycount">0</span></p><button type="button" id="clear" class="linkbtn">Clear all</button></div>
+            <div id="tray" class="tray" aria-label="Selected filters"></div>
+          </div>
+        </div>
+        <div class="summary"><span id="count" class="count" role="status"></span>
+          <span class="legend"><span><i class="dot s"></i>Source</span><span><i class="dot j"></i>Journal</span><span id="legend-r"><i class="dot r"></i>Researcher</span><span><i class="dot t"></i>Topic</span></span></div>
+        <div id="results"></div>
+        <div class="pager hidden" id="pager"><button class="btn" type="button" id="prev">Previous</button><span id="page"></span><button class="btn" type="button" id="next">Next</button></div>
+      </div>
+    </div>
   </section>
   <section id="panel-editions" role="tabpanel" aria-labelledby="tab-editions" class="hidden">
     <p class="note">The weekly newsletter editions that have been built, newest first. Each is kept exactly as it was built; nothing here sends anything.</p>

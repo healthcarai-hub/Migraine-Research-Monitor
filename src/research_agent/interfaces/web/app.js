@@ -72,23 +72,25 @@ function offChip(label, onClick) {
   return b;
 }
 
-// How many chips of a collapsed row are hidden: those that wrapped below the first row.
-function hiddenCount(box) {
+// How many chips of a collapsed box are hidden: those that start below its collapsed height (one row in the settings tab, about six in the side column).
+function hiddenCount(box, limit) {
   const chips = box.children;
   if (!chips.length) return 0;
   const first = chips[0].offsetTop;
   let n = 0;
-  for (const c of chips) { if (c.offsetTop > first + 6) n += 1; }
+  for (const c of chips) { if (c.offsetTop - first >= limit - 6) n += 1; }
   return n;
 }
 
-// Collapses a chip box to its first row with a "Show all" link under it. `state` is {expanded}; `more` is the link element.
+// Collapses a chip box to its first rows with a "Show all" link under it. `state` is {expanded}; `more` is the link element.
 function fitRow(box, more, state, noun) {
-  box.classList.toggle("collapsed", !state.expanded);
-  const hidden = hiddenCount(box);
-  more.classList.toggle("hidden", hidden === 0 && !state.expanded);
+  box.classList.add("collapsed");                                        // measure the collapsed height the style sheet gives this box
+  const limit = parseFloat(getComputedStyle(box).maxHeight) || 34;
+  let hidden = hiddenCount(box, limit);
+  if (limit > 100 && hidden <= 2) hidden = 0;                            // the tall side column: two chips are not worth a "Show the other" link
+  box.classList.toggle("collapsed", !state.expanded && hidden > 0);
+  more.classList.toggle("hidden", hidden === 0);
   more.textContent = state.expanded ? "Show fewer" : "Show the other " + hidden + " " + noun;
-  if (state.expanded && hidden === 0) more.classList.add("hidden");
 }
 
 function dayParam(n) {
@@ -134,7 +136,7 @@ function forgetProfile() {
   searchSeq += 1;
   filtersLoaded = false; loadedConfig = null; openEdition = null;
   for (const id of ["results", "grps", "tray", "editions", "groups"]) $(id).replaceChildren();
-  for (const k of Object.keys(picked)) { picked[k].clear(); options[k] = []; delete parts[k]; }
+  for (const k of Object.keys(picked)) { picked[k].clear(); options[k] = []; delete parts[k]; ui[k] = { expanded: false, find: "" }; }
   $("count").textContent = ""; $("applies").textContent = ""; $("pager").classList.add("hidden");
   nameProfile("Research monitoring");
   showTab("search");
@@ -155,9 +157,9 @@ async function showProfile() {
 // Each kind: the API parameter, the chip colour class and what is shown. `picked` holds what is chosen (value -> label); `options` what can be chosen.
 const KINDS = [
   { kind: "sources", cls: "s", title: "Sources", param: "source", noun: "sources" },
-  { kind: "journals", cls: "j", title: "Journals", param: "journal", noun: "journals", find: "Find any journal…" },
-  { kind: "researchers", cls: "r", title: "Researchers", param: "researcher", noun: "researchers", find: "Find a researcher…", collapse: true },
-  { kind: "topics", cls: "t", title: "Topics", param: "topic", noun: "topics", find: "Find a topic…", collapse: true },
+  { kind: "journals", cls: "j", title: "Journals", param: "journal", noun: "journals", single: "journal", find: "Find a monitored journal…" },
+  { kind: "researchers", cls: "r", title: "Researchers", param: "researcher", noun: "researchers", single: "researcher", find: "Find a researcher…", collapse: true },
+  { kind: "topics", cls: "t", title: "Topics", param: "topic", noun: "topics", single: "topic", find: "Find a topic…", collapse: true },
 ];
 const picked = { sources: new Map(), journals: new Map(), researchers: new Map(), topics: new Map() };
 const options = { sources: [], journals: [], researchers: [], topics: [] };    // [{value, label, n, extra}]
@@ -185,15 +187,17 @@ function buildGroups() {
     if (!options[g.kind].length) continue;        // for example: this profile monitors no researchers
     const sub = el("span", { class: "sub" });
     const head = el("div", { class: "grphead" }, el("i", { class: "dot " + g.cls }), el("b", {}, g.title), sub);
+    let find = null, input = null;
     if (g.find) {
-      const input = el("input", { type: "search", name: "find-" + g.kind, placeholder: g.find, "aria-label": g.find, autocomplete: "off" });
+      input = el("input", { type: "search", name: "find-" + g.kind, placeholder: g.find, "aria-label": g.find, autocomplete: "off" });
       input.addEventListener("input", () => { ui[g.kind].find = input.value; refreshGroup(g); });
-      head.append(el("label", { class: "find" }, icon("search"), input));
+      find = el("label", { class: "find" }, icon("search"), input);
+      head.append(find);
     }
     const box = el("div", { class: "chips" });
     const more = el("button", { type: "button", class: "linkbtn more hidden" });
     more.addEventListener("click", () => { ui[g.kind].expanded = !ui[g.kind].expanded; refreshGroup(g); });
-    parts[g.kind] = { box, more, sub };
+    parts[g.kind] = { box, more, sub, find, input };
     root.append(el("div", { class: "grp" }, head, box, more));
   }
   refreshSearchChips();
@@ -202,29 +206,41 @@ function buildGroups() {
 function pick(g, o) { picked[g.kind].set(o.value, o.label); refreshSearchChips(); scheduleSearch(); }
 function unpick(g, value) { picked[g.kind].delete(value); refreshSearchChips(); scheduleSearch(); }
 
+// A group has a main set (what the profile monitors or searches) and, for some groups, "other" options flagged `extra` (for journals: every other journal in the database).
+// The others are neither shown nor found by the find box until "Show more" is clicked; the main set is always shown. Chips already picked are not offered again.
 function refreshGroup(g) {
-  const { box, more, sub } = parts[g.kind] || {};
+  const { box, more, sub, find, input } = parts[g.kind] || {};
   if (!box) return;
   const all = options[g.kind];
-  const q = fold(ui[g.kind].find);
-  const monitored = all.filter((o) => !o.extra).length;
-  const extras = all.filter((o) => o.extra && !picked[g.kind].has(o.value)).length;
-  const anyJournal = g.kind === "journals" && !monitored;       // nothing monitored: simply the journals in the database
-  sub.textContent = g.kind === "sources" ? "where the paper was found · click to add" : anyJournal ? "in the database · click to add"
-    : monitored + (g.kind === "topics" ? " search topics" : " monitored") + " · click to add";
-  let shown = all.filter((o) => !picked[g.kind].has(o.value));
-  if (g.kind === "journals" && !anyJournal) shown = shown.filter((o) => !o.extra || ui.journals.expanded || q);
+  const state = ui[g.kind];
+  const q = fold(state.find);
+  const free = (o) => !picked[g.kind].has(o.value);
+  const mainCount = all.filter((o) => !o.extra).length;
+  const others = all.filter((o) => o.extra && free(o));
+  const hasOthers = all.some((o) => o.extra);
+  const open = state.expanded;
+  const noMain = hasOthers && mainCount === 0;
+  sub.textContent = g.kind === "sources" ? "where the paper was found · click to add"
+    : noMain ? "none monitored · click to add"
+    : mainCount + (g.kind === "topics" ? " search topics" : " monitored") + " · click to add";
+  let shown = all.filter((o) => free(o) && (!o.extra || open));
   if (q) shown = shown.filter((o) => fold(o.label).includes(q));
   box.replaceChildren(...shown.map((o) => addChip(g.cls, o.label, o.n, () => pick(g, o))));
-  if (!shown.length) box.append(el("span", { class: "none" }, q ? "Nothing matches." : "Everything here is selected."));
-  if (g.collapse && !q) {
-    fitRow(box, more, ui[g.kind], g.noun);
-  } else if (anyJournal && !q) {
-    fitRow(box, more, ui.journals, g.noun);
-  } else if (g.kind === "journals" && !q) {
+  if (!shown.length) {
+    const hint = q && others.length && !open ? "No match among the monitored " + g.noun + ". Click “Show more” to search the other " + others.length + "."
+      : q ? "Nothing matches."
+      : noMain && !open ? "None are monitored for this profile. Click “Show more” to see the " + g.noun + " in the database."
+      : "Everything here is selected.";
+    box.append(el("span", { class: "none" }, hint));
+  }
+  if (find) find.classList.toggle("hidden", noMain && !open);            // nothing to search until the others are shown
+  if (input && hasOthers) input.placeholder = open ? "Find any " + g.single + "…" : "Find a monitored " + g.single + "…";
+  if (hasOthers) {
     box.classList.remove("collapsed");
-    more.classList.toggle("hidden", extras === 0 && !ui.journals.expanded);
-    more.textContent = ui.journals.expanded ? "Show only the monitored journals" : "Show all " + extras + " journals in the database";
+    more.classList.toggle("hidden", others.length === 0 && !open);
+    more.textContent = open ? "Show only the monitored " + g.noun : "Show more: " + others.length + " other " + g.noun + " in the database";
+  } else if (g.collapse && !q) {
+    fitRow(box, more, state, g.noun);
   } else {
     box.classList.remove("collapsed"); more.classList.add("hidden");
   }
@@ -236,7 +252,7 @@ function refreshTray() {
   for (const g of KINDS) {
     for (const [value, label] of picked[g.kind]) { tray.append(selChip(g.cls, label, () => unpick(g, value))); n += 1; }
   }
-  if (!n) tray.append(el("span", { class: "none" }, "Nothing selected. Click a chip above to filter."));
+  if (!n) tray.append(el("span", { class: "none" }, "Nothing selected. Click a chip in the filters to narrow the results."));
   $("traycount").textContent = String(n);
   $("clear").classList.toggle("hidden", n === 0);
 }
@@ -309,6 +325,10 @@ async function runSearch(off) {
     $("pager").classList.toggle("hidden", d.total <= PAGE);
   } catch (e) { if (mine === searchSeq) fail(e); }
 }
+$("sidetoggle").addEventListener("click", () => {          // only visible on a narrow screen, where the filters are folded away by default
+  const open = $("side").classList.toggle("open");
+  $("sidetoggle").setAttribute("aria-expanded", String(open));
+});
 $("searchform").addEventListener("submit", (ev) => { ev.preventDefault(); say(""); runSearch(0); });
 $("clear").addEventListener("click", () => { for (const k of Object.keys(picked)) picked[k].clear(); refreshSearchChips(); runSearch(0); });
 $("prev").addEventListener("click", () => runSearch(Math.max(0, offset - PAGE)));
