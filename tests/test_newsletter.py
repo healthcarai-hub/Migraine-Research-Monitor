@@ -932,12 +932,12 @@ def test_category_headings_match_the_older_newsletters_and_there_is_room_around_
     r = svc(factory).build(profile, field, WEEK_END)
     with session_scope(factory) as s:
         html = s.get(m.Issue, r.issue_id).html
-    # the older newsletters' category heading: an h2, 19 px / 27 px, dark navy, with a 2 px rule under it
-    assert re.search(r'<h2 style="margin:0;padding:0 0 10px;border-bottom:2px solid #[0-9a-f]{6};font-family:Arial,Helvetica,sans-serif;font-size:19px;line-height:27px;color:#0b2545;">Trigeminovascular &amp; neuropeptides</h2>', html)
+    # the older newsletters' category heading: an h2, 21 px / 29 px, dark navy, with a 2 px rule under it
+    assert re.search(r'<h2 style="margin:0;padding:0 0 10px;border-bottom:2px solid #[0-9a-f]{6};font-family:Arial,Helvetica,sans-serif;font-size:21px;line-height:29px;color:#0b2545;">Trigeminovascular &amp; neuropeptides</h2>', html)
     rows = re.findall(r'<td style="padding:(\d+)px 24px;font-family:Arial,Helvetica,sans-serif;border-bottom:1px solid', html)
     assert len(rows) == 2 and all(int(x) >= 20 for x in rows)                         # generous space between results
-    assert int(re.search(r'<td style="padding:(\d+)px 24px 10px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:24px', html).group(1)) >= 28            # intro
-    assert int(re.search(r'<td style="padding:(\d+)px 24px 18px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:24px', html).group(1)) >= 36            # outro
+    assert int(re.search(r'<td style="padding:(\d+)px 24px 10px;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:30px', html).group(1)) >= 28            # intro (body text 18 px)
+    assert int(re.search(r'<td style="padding:(\d+)px 24px 18px;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:30px', html).group(1)) >= 36            # outro
 
 
 
